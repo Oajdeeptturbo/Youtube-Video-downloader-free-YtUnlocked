@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YT Unlocked — Browser Studio</title>
+  <link rel="stylesheet" href="studio.css" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <!-- Header Bar -->
+    <header class="topbar">
+      <div class="brand-left">
+        <img src="icons/icon48.png" alt="YT Unlocked" class="brand-logo" />
+        <span class="yt-pill">YT</span>
+        <span class="unlocked-text">UNLOCKED</span>
+        <span class="subtitle-text">Browser Studio (Zero Install)</span>
+      </div>
+      <div class="brand-right">
+        <span class="engine-badge" id="engine-badge">FFmpeg WASM Ready</span>
+        <button type="button" class="top-btn" id="expand-btn" title="Open Full Studio Tab">Full Tab ↗</button>
+        <button type="button" class="top-btn" id="options-btn" title="App Options & Terminal">Options</button>
+      </div>
+    </header>
+
+    <!-- Solo Beta Notice -->
+    <div class="beta-banner" id="beta-banner">
+      <span class="beta-tag">SOLO BETA</span>
+      <span class="beta-msg">Solo-developer beta project — occasional bugs may happen. Runs 100% on your browser connection &amp; FFmpeg WASM.</span>
+      <a class="gh-pill" href="https://github.com/Oajdeeptturbo/Youtube-Video-downloader-free-YtUnlocked" target="_blank" rel="noopener noreferrer">Go to GitHub ↗</a>
+      <button type="button" class="icon-close" id="beta-close" title="Dismiss">✕</button>
+    </div>
+
+    <!-- Search Bar -->
+    <section class="search-panel">
+      <input type="text" id="search-input" placeholder="Search YouTube or paste a video URL..." />
+      <button type="button" class="primary-btn" id="search-btn">Search</button>
+    </section>
+
+    <!-- Workspace Grid -->
+    <main class="workspace">
+      <section class="pane results-pane">
+        <div class="pane-head">
+          <span>Search Results</span>
+          <span class="muted" id="results-count">0 videos</span>
+        </div>
+        <div class="results-list" id="results-list">
+          <div class="empty-state">Search above or click the <strong>YT Unlocked</strong> button on any YouTube video!</div>
+        </div>
+      </section>
+
+      <section class="pane studio-pane">
+        <div class="selected-card" id="selected-card">
+          <img id="sel-thumb" class="sel-thumb hidden" alt="" />
+          <div class="sel-meta">
+            <div class="sel-title" id="sel-title">No video selected</div>
+            <div class="sel-sub" id="sel-sub">Pick a video from search or paste a YouTube link.</div>
+          </div>
+        </div>
+
+        <div class="group-label">Stream Type</div>
+        <div class="chip-row" id="mode-chips">
+          <button type="button" class="bubble-chip active" data-val="video_audio" data-accent="crimson">
+            <span class="chip-title">Video + Audio</span>
+            <span class="chip-sub">Merged MP4/MKV</span>
+          </button>
+          <button type="button" class="bubble-chip" data-val="video_only" data-accent="crimson">
+            <span class="chip-title">Video Only</span>
+            <span class="chip-sub">Mute Stream</span>
+          </button>
+          <button type="button" class="bubble-chip" data-val="audio_only" data-accent="crimson">
+            <span class="chip-title">Audio Only</span>
+            <span class="chip-sub">192 kbps MP3</span>
+          </button>
+        </div>
+
+        <div class="group-label" id="quality-label">Video Quality (720p – 4K)</div>
+        <div class="chip-row" id="quality-chips">
+          <button type="button" class="bubble-chip" data-val="720p" data-accent="gold">
+            <span class="chip-title">720p</span><span class="chip-sub">HD</span>
+          </button>
+          <button type="button" class="bubble-chip active" data-val="1080p" data-accent="gold">
+            <span class="chip-title">1080p</span><span class="chip-sub">Full HD</span>
+          </button>
+          <button type="button" class="bubble-chip" data-val="2K (1440p)" data-accent="gold">
+            <span class="chip-title">2K</span><span class="chip-sub">1440p</span>
+          </button>
+          <button type="button" class="bubble-chip" data-val="4K (2160p)" data-accent="gold">
+            <span class="chip-title">4K</span><span class="chip-sub">2160p</span>
+          </button>
+        </div>
+
+        <div class="group-label">Clip Range</div>
+        <div class="chip-row" id="trim-chips">
+          <button type="button" class="bubble-chip active" data-val="full" data-accent="cyan">
+            <span class="chip-title">Full Video</span>
+          </button>
+          <button type="button" class="bubble-chip" data-val="trim" data-accent="cyan">
+            <span class="chip-title">Trim Part</span>
+          </button>
+        </div>
+
+        <div class="trim-box hidden" id="trim-box">
+          <div class="trim-inputs">
+            <label>Start <input type="text" id="trim-start" value="00:00" /></label>
+            <label>End <input type="text" id="trim-end" value="01:00" /></label>
+            <div class="clip-len" id="clip-len">01:00</div>
+          </div>
+          <div class="trim-sliders">
+            <input type="range" id="range-start" min="0" max="60" value="0" />
+            <input type="range" id="range-end" min="0" max="60" value="60" />
+          </div>
+        </div>
+
+        <div class="dl-actions-row">
+          <button type="button" class="primary-btn flex-1" id="download-btn" disabled>Download Selected Video</button>
+          <button type="button" class="danger-btn" id="cancel-btn" disabled>Cancel</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Hidden-by-Default Terminal Drawer -->
+    <section class="terminal-panel hidden" id="terminal-panel">
+      <div class="term-head">
+        <span>LIVE TERMINAL OUTPUT (yt / FFmpeg WASM)</span>
+        <div class="term-btns">
+          <button type="button" class="top-btn sm" id="copy-logs-btn">Copy</button>
+          <button type="button" class="top-btn sm" id="clear-logs-btn">Clear</button>
+          <button type="button" class="top-btn sm" id="hide-logs-btn">Hide</button>
+        </div>
+      </div>
+      <pre class="term-body" id="term-body"></pre>
+    </section>
+
+    <!-- Bottom Progress + Below-Bar Activity + Watermark -->
+    <footer class="status-footer">
+      <div class="status-top">
+        <span class="status-text" id="status-text">Ready.</span>
+        <span class="metrics-text" id="metrics-text"></span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="activity-row">
+        <span class="detail-text" id="detail-text">Idle — browser network + FFmpeg WASM ready.</span>
+      </div>
+      <div class="watermark-row">
+        <span>© SingedBeet || Oajdept Turbo</span>
+        <a href="https://github.com/Oajdeeptturbo/Youtube-Video-downloader-free-YtUnlocked" target="_blank" rel="noopener noreferrer" class="gh-link">Go to GitHub Page ↗</a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Options Modal -->
+  <div class="modal-backdrop hidden" id="options-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Extension Options</h3>
+        <button type="button" class="icon-close" id="options-close">✕</button>
+      </div>
+      <label class="toggle-card">
+        <div>
+          <div class="toggle-title">Show Live Terminal Output</div>
+          <div class="toggle-sub">Hidden natively by default. Inspect YouTube Innertube &amp; FFmpeg WASM logs.</div>
+        </div>
+        <input type="checkbox" id="toggle-terminal" />
+      </label>
+      <div class="info-card">
+        <div class="info-title">Solo Project Notice &amp; Bug Reports</div>
+        <p>YT Unlocked Extension runs 100% inside your browser using your own network &amp; FFmpeg WASM with zero external servers. If anything breaks, report it on GitHub.</p>
+        <a href="https://github.com/Oajdeeptturbo/Youtube-Video-downloader-free-YtUnlocked" target="_blank" rel="noopener noreferrer" class="gh-pill">Go to GitHub Page ↗</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Download Complete Modal -->
+  <div class="modal-backdrop hidden" id="done-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="done-heading">✓ Download Complete</h3>
+        <button type="button" class="icon-close" id="done-close">✕</button>
+      </div>
+      <img id="done-thumb" class="done-thumb hidden" alt="" />
+      <div class="done-title" id="done-title"></div>
+      <div class="done-meta" id="done-meta"></div>
+      <div class="modal-btn-grid">
+        <button type="button" class="emerald-btn" id="done-open-btn">Open Video / Play</button>
+        <button type="button" class="cyan-btn" id="done-folder-btn">Show in Folder</button>
+        <button type="button" class="gold-btn" id="done-logs-btn">Show Logs</button>
+        <button type="button" class="top-btn" id="done-dismiss-btn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="studio.js"></script>
+</body>
+</html>

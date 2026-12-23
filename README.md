@@ -14,6 +14,7 @@ Grab the ready-to-run binaries from the **[Latest Release](https://github.com/Oa
 | --- | --- | --- |
 | **Windows (64-bit)** | `YT Unlocked.exe` | Standalone single-file Nuitka executable with built-in FFmpeg (`ffmpeg.exe`, `ffprobe.exe`, `node.exe`). Runs with zero setup. |
 | **Android (8.0+ / API 26+)** | `YT Unlocked.apk` | Native Jetpack Compose APK (`arm64-v8a`, `armeabi-v7a`, `x86_64`) with embedded `youtubedl-android` + `FFmpeg`. |
+| **Chrome / Edge Extension** | `YT-Unlocked-Extension.zip` | Zero-OS-install MV3 browser extension with bundled FFmpeg WASM (`720p–4K`, MP3, Trim) + `oajdeeptturbo.github.io` bridge. |
 | **Portable Python (Any OS)** | `YT_Unlocked_Portable.py` | Single-file portable script (`tkinter` GUI + CLI fallback) for Windows, macOS, Linux, or Termux. |
 
 > **Antivirus Note (Windows):** Because `YT Unlocked.exe` is compiled with Nuitka as a self-contained single-file binary and downloads online media via `yt-dlp`, Windows SmartScreen or third-party antivirus software may flag unknown publishers until verified. If blocked, allow/whitelist the executable in your security settings or inspect and build directly from source below.

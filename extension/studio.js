@@ -1,0 +1,333 @@
+const params = new URLSearchParams(location.search);
+if (params.get("mode") === "popup") {
+  document.body.classList.add("is-popup");
+}
+
+const el = {
+  betaBanner: document.getElementById("beta-banner"),
+  betaClose: document.getElementById("beta-close"),
+  expandBtn: document.getElementById("expand-btn"),
+  optionsBtn: document.getElementById("options-btn"),
+  searchInput: document.getElementById("search-input"),
+  searchBtn: document.getElementById("search-btn"),
+  resultsCount: document.getElementById("results-count"),
+  resultsList: document.getElementById("results-list"),
+  selThumb: document.getElementById("sel-thumb"),
+  selTitle: document.getElementById("sel-title"),
+  selSub: document.getElementById("sel-sub"),
+  qualityLabel: document.getElementById("quality-label"),
+  trimBox: document.getElementById("trim-box"),
+  trimStart: document.getElementById("trim-start"),
+  trimEnd: document.getElementById("trim-end"),
+  rangeStart: document.getElementById("range-start"),
+  rangeEnd: document.getElementById("range-end"),
+  clipLen: document.getElementById("clip-len"),
+  downloadBtn: document.getElementById("download-btn"),
+  cancelBtn: document.getElementById("cancel-btn"),
+  terminalPanel: document.getElementById("terminal-panel"),
+  termBody: document.getElementById("term-body"),
+  copyLogsBtn: document.getElementById("copy-logs-btn"),
+  clearLogsBtn: document.getElementById("clear-logs-btn"),
+  hideLogsBtn: document.getElementById("hide-logs-btn"),
+  statusText: document.getElementById("status-text"),
+  metricsText: document.getElementById("metrics-text"),
+  progressFill: document.getElementById("progress-fill"),
+  detailText: document.getElementById("detail-text"),
+  optionsModal: document.getElementById("options-modal"),
+  optionsClose: document.getElementById("options-close"),
+  toggleTerminal: document.getElementById("toggle-terminal"),
+  doneModal: document.getElementById("done-modal"),
+  doneClose: document.getElementById("done-close"),
+  doneThumb: document.getElementById("done-thumb"),
+  doneTitle: document.getElementById("done-title"),
+  doneMeta: document.getElementById("done-meta"),
+  doneOpenBtn: document.getElementById("done-open-btn"),
+  doneFolderBtn: document.getElementById("done-folder-btn"),
+  doneLogsBtn: document.getElementById("done-logs-btn"),
+  doneDismissBtn: document.getElementById("done-dismiss-btn"),
+};
+
+let selectedVideo = null;
+let selectedMode = "video_audio";
+let selectedQuality = "1080p";
+let trimEnabled = false;
+let maxDurationSec = 300;
+let lastSeenCompletedId = null;
+let lastCompletedInfo = null;
+
+function fmtDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function parseTs(str) {
+  const cleaned = String(str || "").trim();
+  if (/^\d+(\.\d+)?$/.test(cleaned)) return Number(cleaned);
+  const p = cleaned.split(":").map(Number);
+  if (p.length === 2 && !p.some(Number.isNaN)) return p[0] * 60 + p[1];
+  if (p.length === 3 && !p.some(Number.isNaN)) return p[0] * 3600 + p[1] * 60 + p[2];
+  return null;
+}
+
+function bindChipGroup(containerId, onSelect) {
+  const row = document.getElementById(containerId);
+  row.addEventListener("click", (e) => {
+    const btn = e.target.closest(".bubble-chip");
+    if (!btn || btn.disabled) return;
+    row.querySelectorAll(".bubble-chip").forEach((c) => c.classList.remove("active"));
+    btn.classList.add("active");
+    onSelect(btn.dataset.val);
+  });
+}
+
+bindChipGroup("mode-chips", (val) => {
+  selectedMode = val;
+  const isAudio = val === "audio_only";
+  document.querySelectorAll("#quality-chips .bubble-chip").forEach((b) => (b.disabled = isAudio));
+  el.qualityLabel.textContent = isAudio ? "Audio Output (192 kbps MP3)" : "Video Quality (720p – 4K)";
+  el.downloadBtn.textContent = isAudio ? "Download Audio (MP3)" : "Download Selected Video";
+});
+
+bindChipGroup("quality-chips", (val) => {
+  selectedQuality = val;
+});
+
+bindChipGroup("trim-chips", (val) => {
+  trimEnabled = val === "trim";
+  el.trimBox.classList.toggle("hidden", !trimEnabled);
+});
+
+function syncTrimUI(sVal, eVal) {
+  let s = Math.max(0, Math.min(sVal, maxDurationSec - 1));
+  let e = Math.max(s + 1, Math.min(eVal, maxDurationSec));
+  el.rangeStart.value = String(Math.round(s));
+  el.rangeEnd.value = String(Math.round(e));
+  el.trimStart.value = fmtDur(s);
+  el.trimEnd.value = fmtDur(e);
+  el.clipLen.textContent = fmtDur(e - s);
+}
+
+el.rangeStart.addEventListener("input", () => syncTrimUI(Number(el.rangeStart.value), Number(el.rangeEnd.value)));
+el.rangeEnd.addEventListener("input", () => syncTrimUI(Number(el.rangeStart.value), Number(el.rangeEnd.value)));
+el.trimStart.addEventListener("change", () => {
+  const s = parseTs(el.trimStart.value);
+  const e = parseTs(el.trimEnd.value);
+  if (s != null && e != null) syncTrimUI(s, e);
+});
+el.trimEnd.addEventListener("change", () => {
+  const s = parseTs(el.trimStart.value);
+  const e = parseTs(el.trimEnd.value);
+  if (s != null && e != null) syncTrimUI(s, e);
+});
+
+function selectVideo(item) {
+  selectedVideo = item;
+  el.selTitle.textContent = item.title;
+  el.selSub.textContent = `${item.channel} • ${item.durationText}`;
+  if (item.thumbnailUrl) {
+    el.selThumb.src = item.thumbnailUrl;
+    el.selThumb.classList.remove("hidden");
+  }
+  maxDurationSec = Math.max(10, Math.round(item.durationSeconds || 300));
+  el.rangeStart.max = String(maxDurationSec);
+  el.rangeEnd.max = String(maxDurationSec);
+  syncTrimUI(0, maxDurationSec);
+  el.downloadBtn.disabled = false;
+
+  el.resultsList.querySelectorAll(".result-card").forEach((card) => {
+    card.classList.toggle("selected", card.dataset.vid === item.videoId);
+  });
+}
+
+function renderResults(items) {
+  el.resultsCount.textContent = `${items.length} video(s)`;
+  if (!items.length) {
+    el.resultsList.innerHTML = '<div class="empty-state">No videos found. Try another query or paste a direct YouTube URL.</div>';
+    return;
+  }
+  el.resultsList.innerHTML = "";
+  for (const item of items) {
+    const card = document.createElement("div");
+    card.className = "result-card";
+    card.dataset.vid = item.videoId;
+    card.innerHTML = `
+      <img class="result-thumb" src="${item.thumbnailUrl || ""}" alt="" />
+      <div class="result-meta">
+        <div class="result-title"></div>
+        <div class="result-sub"></div>
+      </div>
+    `;
+    card.querySelector(".result-title").textContent = item.title;
+    card.querySelector(".result-sub").textContent = `${item.channel} • ${item.durationText}${item.viewsText ? " • " + item.viewsText : ""}`;
+    card.addEventListener("click", () => selectVideo(item));
+    el.resultsList.appendChild(card);
+  }
+  selectVideo(items[0]);
+}
+
+async function runSearch(queryOverride) {
+  const q = (queryOverride ?? el.searchInput.value).trim();
+  if (!q) return;
+  el.searchInput.value = q;
+  el.searchBtn.disabled = true;
+  el.searchBtn.textContent = "...";
+  el.resultsList.innerHTML = '<div class="empty-state">Searching YouTube via your connection...</div>';
+  chrome.runtime.sendMessage({ type: "SEARCH_YOUTUBE", query: q, maxResults: 15 }, (res) => {
+    el.searchBtn.disabled = false;
+    el.searchBtn.textContent = "Search";
+    if (!res?.ok) {
+      el.resultsList.innerHTML = `<div class="empty-state">Error: ${res?.error || "Search failed"}</div>`;
+      return;
+    }
+    renderResults(res.items || []);
+  });
+}
+
+el.searchBtn.addEventListener("click", () => runSearch());
+el.searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") runSearch();
+});
+
+el.downloadBtn.addEventListener("click", () => {
+  if (!selectedVideo) return;
+  const s = parseTs(el.trimStart.value) ?? 0;
+  const e = parseTs(el.trimEnd.value) ?? 0;
+  chrome.runtime.sendMessage(
+    {
+      type: "START_DOWNLOAD",
+      payload: {
+        videoId: selectedVideo.videoId,
+        url: selectedVideo.url,
+        title: selectedVideo.title,
+        mode: selectedMode,
+        quality: selectedQuality,
+        trimEnabled,
+        trimStartSec: s,
+        trimEndSec: e,
+      },
+    },
+    (res) => {
+      if (res && !res.ok) {
+        el.detailText.textContent = `Failed: ${res.error}`;
+      }
+    }
+  );
+});
+
+el.cancelBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "CANCEL_DOWNLOAD" });
+});
+
+el.betaClose.addEventListener("click", () => el.betaBanner.classList.add("hidden"));
+el.expandBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "OPEN_STUDIO_TAB", videoId: selectedVideo?.videoId || "" });
+});
+
+el.optionsBtn.addEventListener("click", () => el.optionsModal.classList.remove("hidden"));
+el.optionsClose.addEventListener("click", () => el.optionsModal.classList.add("hidden"));
+el.toggleTerminal.addEventListener("change", () => {
+  chrome.runtime.sendMessage({ type: "SET_SHOW_TERMINAL", show: el.toggleTerminal.checked });
+});
+el.hideLogsBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "SET_SHOW_TERMINAL", show: false });
+});
+el.clearLogsBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "CLEAR_LOGS" });
+});
+el.copyLogsBtn.addEventListener("click", () => {
+  navigator.clipboard?.writeText(el.termBody.textContent || "");
+});
+
+function showDoneModal(done) {
+  lastCompletedInfo = done;
+  el.doneTitle.textContent = done.title;
+  const mb = done.sizeBytes ? `${(done.sizeBytes / (1024 * 1024)).toFixed(1)} MB • ` : "";
+  el.doneMeta.textContent = `${mb}${done.filename}`;
+  if (done.thumbnailUrl) {
+    el.doneThumb.src = done.thumbnailUrl;
+    el.doneThumb.classList.remove("hidden");
+  } else {
+    el.doneThumb.classList.add("hidden");
+  }
+  el.doneModal.classList.remove("hidden");
+}
+
+el.doneClose.addEventListener("click", () => el.doneModal.classList.add("hidden"));
+el.doneDismissBtn.addEventListener("click", () => el.doneModal.classList.add("hidden"));
+el.doneOpenBtn.addEventListener("click", () => {
+  if (lastCompletedInfo?.downloadId != null) {
+    chrome.runtime.sendMessage({ type: "OPEN_DOWNLOAD_FILE", downloadId: lastCompletedInfo.downloadId });
+  }
+  el.doneModal.classList.add("hidden");
+});
+el.doneFolderBtn.addEventListener("click", () => {
+  if (lastCompletedInfo?.downloadId != null) {
+    chrome.runtime.sendMessage({ type: "SHOW_DOWNLOAD_FOLDER", downloadId: lastCompletedInfo.downloadId });
+  }
+  el.doneModal.classList.add("hidden");
+});
+el.doneLogsBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "SET_SHOW_TERMINAL", show: true });
+  el.doneModal.classList.add("hidden");
+});
+
+function applyState(st, isInitial = false) {
+  if (!st) return;
+  el.statusText.textContent = st.statusText || "Ready.";
+  el.metricsText.textContent = st.metricsText || "";
+  el.detailText.textContent = st.detailText || "";
+  el.progressFill.style.width = `${Math.round((st.progressFraction || 0) * 100)}%`;
+  el.downloadBtn.disabled = st.isDownloading || !selectedVideo;
+  el.cancelBtn.disabled = !st.isDownloading;
+
+  el.toggleTerminal.checked = Boolean(st.showTerminal);
+  el.terminalPanel.classList.toggle("hidden", !st.showTerminal);
+
+  if (st.lastCompleted) {
+    if (isInitial) {
+      lastSeenCompletedId = st.lastCompleted.downloadId;
+      lastCompletedInfo = st.lastCompleted;
+    } else if (st.lastCompleted.downloadId !== lastSeenCompletedId) {
+      lastSeenCompletedId = st.lastCompleted.downloadId;
+      showDoneModal(st.lastCompleted);
+    }
+  }
+}
+
+function appendLogs(lines) {
+  if (!lines?.length) return;
+  const text = lines.join("\n") + "\n";
+  el.termBody.textContent += text;
+  el.termBody.scrollTop = el.termBody.scrollHeight;
+}
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === "YTU_STATE") applyState(msg.state, false);
+  if (msg?.type === "YTU_LOG_LINES") appendLogs(msg.lines);
+  if (msg?.type === "YTU_LOGS_CLEARED") el.termBody.textContent = "";
+});
+
+chrome.runtime.sendMessage({ type: "GET_INIT_DATA" }, (res) => {
+  if (res?.ok) {
+    applyState(res.state, true);
+    appendLogs(res.logs || []);
+  }
+});
+
+// Auto-load video if opened from YouTube watch button or active YouTube tab
+const initialVideo = params.get("v");
+if (initialVideo) {
+  runSearch(`https://www.youtube.com/watch?v=${initialVideo}`);
+} else if (params.get("mode") === "popup") {
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    const url = tabs?.[0]?.url || "";
+    if (/youtube\.com\/(watch|shorts)/.test(url)) {
+      runSearch(url);
+    }
+  });
+}
