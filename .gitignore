@@ -1,0 +1,25 @@
+# Python / Nuitka / PyInstaller
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+build/
+dist/
+nuitka_dist/
+bin/
+*.exe
+*.spec
+nuitka-crash-report.xml
+YouTubeDownloads/
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+.idea/
+*.iml
