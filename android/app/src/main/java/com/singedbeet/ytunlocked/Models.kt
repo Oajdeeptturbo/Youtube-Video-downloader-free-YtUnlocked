@@ -85,6 +85,7 @@ data class DownloadUiState(
     val isDownloading: Boolean = false,
     val currentTitle: String = "",
     val statusText: String = "Ready.",
+    val detailText: String = "Idle — ready to search or share a YouTube link.",
     val progressFraction: Float = 0f,
     val metricsText: String = "",
     val queueRemaining: Int = 0,

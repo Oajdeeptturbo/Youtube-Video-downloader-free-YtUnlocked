@@ -1,11 +1,13 @@
 package com.singedbeet.ytunlocked
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +73,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -120,11 +123,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(DownloadService.EXTRA_OPEN_DOWNLOADED_TAB, false) == true) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(DownloadService.EXTRA_OPEN_DOWNLOADED_TAB, false)) {
             viewModel.setActiveTab(2)
+            intent.removeExtra(DownloadService.EXTRA_OPEN_DOWNLOADED_TAB)
         }
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        val fromRecents = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (!fromRecents && intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
+            // Consume share intent immediately so rotation/notification/reopen never re-triggers the popup.
+            intent.action = Intent.ACTION_MAIN
+            intent.removeExtra(Intent.EXTRA_TEXT)
             viewModel.handleIncomingShareText(shared)
         }
     }
@@ -181,6 +190,18 @@ fun YTUnlockedScreen(viewModel: MainViewModel) {
     var showImportDialog by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val activity = LocalContext.current as? Activity
+
+    // Prevent the screen from auto-turning off while any download is actively running.
+    DisposableEffect(activity, downloadState.isDownloading) {
+        val win = activity?.window
+        if (win != null && downloadState.isDownloading) {
+            win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     LaunchedEffect(toastMsg) {
         toastMsg?.let {
@@ -435,6 +456,42 @@ fun YTUnlockedScreen(viewModel: MainViewModel) {
                         }
                     }
                     GradientProgressBar(fraction = downloadState.progressFraction)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val activityColor = when {
+                            downloadState.detailText.startsWith("Failed", ignoreCase = true) -> YTColors.Crimson
+                            downloadState.detailText.startsWith("Completed", ignoreCase = true) -> YTColors.Emerald
+                            downloadState.isDownloading -> YTColors.Cyan
+                            else -> YTColors.TextSecondary
+                        }
+                        Text(
+                            text = downloadState.detailText,
+                            color = activityColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (downloadState.isDownloading) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF102030),
+                                border = BorderStroke(1.dp, YTColors.CyanDark),
+                            ) {
+                                Text(
+                                    text = "Screen On",
+                                    color = YTColors.Cyan,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
                     val footerContext = LocalContext.current
                     Row(
                         modifier = Modifier.fillMaxWidth(),

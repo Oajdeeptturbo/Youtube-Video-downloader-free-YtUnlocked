@@ -86,9 +86,37 @@ object YouTubeSearchRepository {
     }
 
     fun resolveQuickSingle(url: String): VideoItem {
-        val resolved = resolveUrlViaYtDlp(url)
-        if (resolved.isNotEmpty()) return resolved.first()
         val id = extractYoutubeId(url)
+        // Fast metadata lookup via YouTube oEmbed (<300ms) so share sheet updates immediately.
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(url, "UTF-8")
+            val req = Request.Builder()
+                .url("https://www.youtube.com/oembed?url=$encoded&format=json")
+                .header("User-Agent", USER_AGENT)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val obj = JSONObject(resp.body?.string().orEmpty())
+                    val title = obj.optString("title", "").trim()
+                    val author = obj.optString("author_name", "").trim()
+                    val thumb = obj.optString("thumbnail_url", "").trim()
+                    if (title.isNotEmpty()) {
+                        return VideoItem(
+                            videoId = id,
+                            title = title,
+                            url = url,
+                            channel = author.ifBlank { "YouTube" },
+                            durationSeconds = null,
+                            durationText = "Ready",
+                            viewsText = "",
+                            thumbnailUrl = thumb.ifBlank { "https://i.ytimg.com/vi/$id/hqdefault.jpg" },
+                        )
+                    }
+                }
+            }
+        }
+        val resolved = runCatching { resolveUrlViaYtDlp(url) }.getOrDefault(emptyList())
+        if (resolved.isNotEmpty()) return resolved.first()
         return VideoItem(
             videoId = id,
             title = "Shared YouTube Video ($id)",

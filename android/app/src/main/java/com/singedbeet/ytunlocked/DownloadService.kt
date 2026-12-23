@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -62,6 +63,7 @@ class DownloadService : Service() {
                 _uiState.value = DownloadUiState(
                     isDownloading = false,
                     statusText = "Cancelled.",
+                    detailText = "Cancelled by user.",
                 )
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -110,6 +112,14 @@ class DownloadService : Service() {
         if (workerJob?.isActive == true) return
         cancelCurrentFlag = false
         workerJob = serviceScope.launch {
+            val pm = getSystemService(PowerManager::class.java)
+            val wakeLock = runCatching {
+                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "YTUnlocked::DownloadWakeLock")?.apply {
+                    setReferenceCounted(false)
+                    acquire(4 * 60 * 60 * 1000L)
+                }
+            }.getOrNull()
+            try {
             val app = application as YTUnlockedApp
             val store = app.collectionStore
             val stagingRoot = File(cacheDir, "dl_stage")
@@ -130,6 +140,7 @@ class DownloadService : Service() {
                     isDownloading = true,
                     currentTitle = task.title,
                     statusText = "Downloading: ${task.title}",
+                    detailText = "Connecting to YouTube & fetching ${task.quality.label} stream metadata...",
                     progressFraction = 0f,
                     metricsText = "Starting...",
                     queueRemaining = remaining,
@@ -139,6 +150,7 @@ class DownloadService : Service() {
                 val taskDir = File(stagingRoot, UUID.randomUUID().toString()).apply { mkdirs() }
                 val pid = UUID.randomUUID().toString()
                 activeProcessId = pid
+                var currentDetail = "Extracting video formats & stream URLs..."
 
                 try {
                     val clientStrategies: List<String?> = listOf(
@@ -155,6 +167,8 @@ class DownloadService : Service() {
                         if (cancelCurrentFlag) break
                         if (idx > 0) {
                             taskDir.listFiles()?.forEach { it.deleteRecursively() }
+                            currentDetail = "Retrying with alternate YouTube player client..."
+                            _uiState.value = _uiState.value.copy(detailText = currentDetail)
                             TerminalLogger.log("WARN", "Retrying download with alternate YouTube client ($clientArgs)...")
                         }
                         val req = buildRequest(task, taskDir, clientArgs)
@@ -162,13 +176,20 @@ class DownloadService : Service() {
                             val dlResponse = YoutubeDL.getInstance().execute(req, pid) { progress, etaInSeconds, line ->
                                 if (!line.isNullOrBlank()) {
                                     TerminalLogger.log("yt-dlp", line)
+                                    currentDetail = describeEngineActivity(line, currentDetail)
                                 }
                                 val pct = progress.coerceIn(0f, 100f)
                                 val etaTxt = if (etaInSeconds >= 0) formatDuration(etaInSeconds) else "--"
+                                val activeDetail = if (pct > 0f && currentDetail.startsWith("Extracting")) {
+                                    "Downloading media stream (${pct.toInt()}% • ETA $etaTxt)..."
+                                } else {
+                                    currentDetail
+                                }
                                 _uiState.value = DownloadUiState(
                                     isDownloading = true,
                                     currentTitle = task.title,
                                     statusText = "Downloading: ${task.title}",
+                                    detailText = activeDetail,
                                     progressFraction = pct / 100f,
                                     metricsText = "${pct.toInt()}% • ETA $etaTxt",
                                     queueRemaining = queue.size,
@@ -198,6 +219,7 @@ class DownloadService : Service() {
                     val isAudio = task.streamMode == StreamMode.AUDIO_ONLY
                     _uiState.value = _uiState.value.copy(
                         statusText = "Saving to ${if (isAudio) "Music" else "Movies"}...",
+                        detailText = "Exporting final file to ${if (isAudio) "Music/YT Unlocked" else "Movies/YT Unlocked"}...",
                         progressFraction = 1f,
                         metricsText = "Finalizing...",
                     )
@@ -232,6 +254,7 @@ class DownloadService : Service() {
                         isDownloading = queue.isNotEmpty(),
                         currentTitle = task.title,
                         statusText = "Saved to ${exported.displayPath}",
+                        detailText = "Completed — saved to ${exported.displayPath}",
                         progressFraction = 1f,
                         metricsText = "Complete",
                         queueRemaining = queue.size,
@@ -245,11 +268,13 @@ class DownloadService : Service() {
                         _collectionUpdated.tryEmit(Unit)
                     }
                     if (!cancelCurrentFlag) {
-                        TerminalLogger.log("ERROR", "Download failed (${task.title}): ${t.message ?: t.javaClass.simpleName}")
+                        val errReason = t.message ?: t.javaClass.simpleName
+                        TerminalLogger.log("ERROR", "Download failed (${task.title}): $errReason")
                         _uiState.value = DownloadUiState(
                             isDownloading = queue.isNotEmpty(),
                             currentTitle = task.title,
-                            statusText = "Error: ${t.message ?: "Download failed"}",
+                            statusText = "Error: $errReason",
+                            detailText = "Failed: $errReason",
                             progressFraction = 0f,
                             metricsText = "Failed",
                             queueRemaining = queue.size,
@@ -265,8 +290,36 @@ class DownloadService : Service() {
                 val last = _uiState.value
                 _uiState.value = last.copy(isDownloading = false, queueRemaining = 0)
             }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun describeEngineActivity(rawLine: String, fallback: String): String {
+        val line = rawLine.trim()
+        return when {
+            line.contains("[Merger]", ignoreCase = true) || line.contains("Merging formats", ignoreCase = true) ->
+                "Merging HD video + audio streams with FFmpeg..."
+            line.contains("[ExtractAudio]", ignoreCase = true) ->
+                "Extracting & converting audio to 192 kbps MP3 with FFmpeg..."
+            line.contains("[ffmpeg]", ignoreCase = true) || line.contains("Deleting original file", ignoreCase = true) ->
+                "Finalizing media container with FFmpeg..."
+            line.contains("[download] Destination:", ignoreCase = true) -> {
+                val name = line.substringAfter("Destination:").trim().substringAfterLast('/')
+                "Downloading stream: $name"
+            }
+            line.contains("[download]", ignoreCase = true) && line.contains("%") ->
+                "Downloading media: ${line.removePrefix("[download]").trim()}"
+            line.contains("[youtube]", ignoreCase = true) ->
+                "Fetching YouTube page & player streams..."
+            line.contains("[info]", ignoreCase = true) ->
+                "Resolving selected format & quality..."
+            else -> fallback
         }
     }
 

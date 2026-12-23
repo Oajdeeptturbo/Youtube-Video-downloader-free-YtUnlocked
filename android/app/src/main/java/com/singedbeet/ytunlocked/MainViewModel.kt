@@ -87,6 +87,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isUpdatingEngine: StateFlow<Boolean> = _isUpdatingEngine
 
     private var searchJob: Job? = null
+    private var shareResolveJob: Job? = null
+    private var shareSessionId = 0L
     private var autoCheckDone = false
 
     init {
@@ -255,6 +257,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleIncomingShareText(sharedText: String?) {
         val url = extractSharedUrl(sharedText) ?: return
+        shareSessionId += 1L
+        val session = shareSessionId
+        shareResolveJob?.cancel()
         _isResolvingShared.value = true
         val vid = extractYoutubeId(url)
         _sharedSheetVideo.value = VideoItem(
@@ -267,20 +272,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             viewsText = "",
             thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
         )
-        viewModelScope.launch(Dispatchers.IO) {
+        shareResolveJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val resolved = YouTubeSearchRepository.resolveQuickSingle(url)
-                _sharedSheetVideo.value = resolved
-                val maxDur = (resolved.durationSeconds ?: 300L).coerceAtLeast(2L)
-                _trimStartSec.value = 0L
-                _trimEndSec.value = maxDur
+                // Only update if user hasn't already dismissed / started downloading this share sheet.
+                if (session == shareSessionId && _sharedSheetVideo.value != null) {
+                    _sharedSheetVideo.value = resolved
+                    val maxDur = (resolved.durationSeconds ?: 300L).coerceAtLeast(2L)
+                    _trimStartSec.value = 0L
+                    _trimEndSec.value = maxDur
+                }
             } finally {
-                _isResolvingShared.value = false
+                if (session == shareSessionId) {
+                    _isResolvingShared.value = false
+                }
             }
         }
     }
 
     fun dismissSharedSheet() {
+        shareSessionId += 1L
+        shareResolveJob?.cancel()
+        shareResolveJob = null
+        _isResolvingShared.value = false
         _sharedSheetVideo.value = null
     }
 
