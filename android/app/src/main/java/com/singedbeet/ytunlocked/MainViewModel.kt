@@ -16,6 +16,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val engineReady: StateFlow<Boolean> = app.engineReady
     val downloadState: StateFlow<DownloadUiState> = DownloadService.uiState
+    val completedPrompt: StateFlow<CompletedMediaPrompt?> = DownloadService.completedPrompt
+    val lastCompletedMedia: StateFlow<CompletedMediaPrompt?> = DownloadService.lastCompletedMedia
 
     private val _activeTab = MutableStateFlow(0) // 0 = Search, 1 = To Download
     val activeTab: StateFlow<Int> = _activeTab
@@ -191,6 +193,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissUpdatePrompt() {
         _pendingUpdatePrompt.value = null
+    }
+
+    fun dismissCompletedPrompt() {
+        DownloadService.dismissCompletedPrompt()
     }
 
     fun setActiveTab(tab: Int) {

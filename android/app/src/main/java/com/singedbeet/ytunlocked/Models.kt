@@ -91,6 +91,15 @@ data class DownloadUiState(
     val queueRemaining: Int = 0,
 )
 
+data class CompletedMediaPrompt(
+    val title: String,
+    val displayPath: String,
+    val contentUri: String,
+    val mimeType: String,
+    val isAudioOnly: Boolean,
+    val sizeBytes: Long,
+)
+
 fun formatDuration(seconds: Long?): String {
     if (seconds == null || seconds < 0) return "Live / Unknown"
     val hrs = seconds / 3600

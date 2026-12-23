@@ -250,6 +250,17 @@ class DownloadService : Service() {
 
                     notifyDownloadComplete(task, exported)
 
+                    val completed = CompletedMediaPrompt(
+                        title = task.title,
+                        displayPath = exported.displayPath,
+                        contentUri = exported.uri.toString(),
+                        mimeType = exported.mimeType,
+                        isAudioOnly = isAudio,
+                        sizeBytes = exported.sizeBytes,
+                    )
+                    _lastCompletedMedia.value = completed
+                    _completedPrompt.value = completed
+
                     _uiState.value = DownloadUiState(
                         isDownloading = queue.isNotEmpty(),
                         currentTitle = task.title,
@@ -482,6 +493,16 @@ class DownloadService : Service() {
 
         private val _collectionUpdated = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
         val collectionUpdated: SharedFlow<Unit> = _collectionUpdated
+
+        private val _completedPrompt = MutableStateFlow<CompletedMediaPrompt?>(null)
+        val completedPrompt: StateFlow<CompletedMediaPrompt?> = _completedPrompt
+
+        private val _lastCompletedMedia = MutableStateFlow<CompletedMediaPrompt?>(null)
+        val lastCompletedMedia: StateFlow<CompletedMediaPrompt?> = _lastCompletedMedia
+
+        fun dismissCompletedPrompt() {
+            _completedPrompt.value = null
+        }
 
         fun enqueue(context: Context, task: DownloadTask) {
             val intent = Intent(context, DownloadService::class.java).apply {

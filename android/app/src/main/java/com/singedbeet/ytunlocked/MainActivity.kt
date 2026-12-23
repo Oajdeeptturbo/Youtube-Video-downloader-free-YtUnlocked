@@ -2,6 +2,7 @@ package com.singedbeet.ytunlocked
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -161,6 +163,8 @@ class MainActivity : ComponentActivity() {
 fun YTUnlockedScreen(viewModel: MainViewModel) {
     val engineReady by viewModel.engineReady.collectAsState()
     val downloadState by viewModel.downloadState.collectAsState()
+    val completedPrompt by viewModel.completedPrompt.collectAsState()
+    val lastCompletedMedia by viewModel.lastCompletedMedia.collectAsState()
     val activeTab by viewModel.activeTab.collectAsState()
     val query by viewModel.searchQuery.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
@@ -453,6 +457,31 @@ fun YTUnlockedScreen(viewModel: MainViewModel) {
                             ) {
                                 Text("Cancel", color = Color(0xFFFDA4AF), fontSize = 11.5.sp)
                             }
+                        } else if (lastCompletedMedia != null) {
+                            val recent = lastCompletedMedia!!
+                            val barCtx = LocalContext.current
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { openExportedMedia(barCtx, recent.contentUri, recent.mimeType) },
+                                    border = BorderStroke(1.dp, YTColors.Emerald),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = YTColors.Emerald, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Open", color = YTColors.Emerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { shareExportedMedia(barCtx, recent.contentUri, recent.mimeType) },
+                                    border = BorderStroke(1.dp, YTColors.Cyan),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, tint = YTColors.Cyan, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Share", color = YTColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                     GradientProgressBar(fraction = downloadState.progressFraction)
@@ -693,6 +722,113 @@ fun YTUnlockedScreen(viewModel: MainViewModel) {
             dismissButton = {
                 TextButton(onClick = viewModel::dismissUpdatePrompt) {
                     Text("Later", color = YTColors.TextSecondary)
+                }
+            },
+        )
+    }
+
+    val doneMedia = completedPrompt
+    if (doneMedia != null) {
+        val dialogCtx = LocalContext.current
+        val sizeStr = formatFileSize(doneMedia.sizeBytes)
+        AlertDialog(
+            onDismissRequest = viewModel::dismissCompletedPrompt,
+            containerColor = YTColors.BgPanel,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = YTColors.Emerald)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (doneMedia.isAudioOnly) "Audio Download Complete" else "Video Download Complete",
+                        color = YTColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = doneMedia.title,
+                        color = YTColors.TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = YTColors.BgSubPanel,
+                        border = BorderStroke(1.dp, YTColors.BorderMuted),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Saved to: ${doneMedia.displayPath}",
+                                color = YTColors.Cyan,
+                                fontSize = 11.5.sp,
+                            )
+                            if (sizeStr.isNotEmpty()) {
+                                Text(
+                                    text = "Size: $sizeStr • ${if (doneMedia.isAudioOnly) "MP3 Audio" else "MP4 Video"}",
+                                    color = YTColors.Gold,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                openExportedMedia(dialogCtx, doneMedia.contentUri, doneMedia.mimeType)
+                                viewModel.dismissCompletedPrompt()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = YTColors.Emerald),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (doneMedia.isAudioOnly) "Play" else "Open Video",
+                                color = Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.5.sp,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                shareExportedMedia(dialogCtx, doneMedia.contentUri, doneMedia.mimeType)
+                                viewModel.dismissCompletedPrompt()
+                            },
+                            border = BorderStroke(1.2.dp, YTColors.Cyan),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, tint = YTColors.Cyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", color = YTColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setActiveTab(2)
+                        viewModel.dismissCompletedPrompt()
+                    },
+                ) {
+                    Text("View in Downloaded", color = YTColors.Gold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissCompletedPrompt) {
+                    Text("Close", color = YTColors.TextSecondary)
                 }
             },
         )
@@ -952,6 +1088,25 @@ private fun ToDownloadTabContent(
     }
 }
 
+private fun openExportedMedia(context: Context, contentUri: String, mimeType: String) {
+    val uri = Uri.parse(contentUri)
+    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mimeType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(Intent.createChooser(viewIntent, "Play / Open with")) }
+}
+
+private fun shareExportedMedia(context: Context, contentUri: String, mimeType: String) {
+    val uri = Uri.parse(contentUri)
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = mimeType
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share media")) }
+}
+
 @Composable
 private fun DownloadedTabContent(
     items: List<DownloadedEntry>,
@@ -959,24 +1114,9 @@ private fun DownloadedTabContent(
 ) {
     val context = LocalContext.current
 
-    fun openMedia(entry: DownloadedEntry) {
-        val uri = Uri.parse(entry.contentUri)
-        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, entry.mimeType)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { context.startActivity(Intent.createChooser(viewIntent, "Play with")) }
-    }
+    fun openMedia(entry: DownloadedEntry) = openExportedMedia(context, entry.contentUri, entry.mimeType)
 
-    fun shareMedia(entry: DownloadedEntry) {
-        val uri = Uri.parse(entry.contentUri)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = entry.mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share media")) }
-    }
+    fun shareMedia(entry: DownloadedEntry) = shareExportedMedia(context, entry.contentUri, entry.mimeType)
 
     if (items.isEmpty()) {
         Surface(
