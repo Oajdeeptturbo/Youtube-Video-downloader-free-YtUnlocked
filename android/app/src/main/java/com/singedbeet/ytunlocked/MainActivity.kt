@@ -747,7 +747,13 @@ fun YTUnlockedScreen(viewModel: MainViewModel) {
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (doneMedia.thumbnailUrl.isNotBlank()) {
+                        VideoThumbnail(
+                            url = doneMedia.thumbnailUrl,
+                            modifier = Modifier.fillMaxWidth().height(145.dp),
+                        )
+                    }
                     Text(
                         text = doneMedia.title,
                         color = YTColors.TextPrimary,
@@ -756,28 +762,15 @@ fun YTUnlockedScreen(viewModel: MainViewModel) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = YTColors.BgSubPanel,
-                        border = BorderStroke(1.dp, YTColors.BorderMuted),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Saved to: ${doneMedia.displayPath}",
-                                color = YTColors.Cyan,
-                                fontSize = 11.5.sp,
-                            )
-                            if (sizeStr.isNotEmpty()) {
-                                Text(
-                                    text = "Size: $sizeStr • ${if (doneMedia.isAudioOnly) "MP3 Audio" else "MP4 Video"}",
-                                    color = YTColors.Gold,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = buildString {
+                            if (sizeStr.isNotEmpty()) append("$sizeStr • ")
+                            append(if (doneMedia.isAudioOnly) "MP3 → Music/YT Unlocked" else "MP4 → Movies/YT Unlocked")
+                        },
+                        color = YTColors.Gold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -814,19 +807,38 @@ fun YTUnlockedScreen(viewModel: MainViewModel) {
                             Text("Share", color = YTColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.setShowTerminal(true)
+                                viewModel.dismissCompletedPrompt()
+                            },
+                            border = BorderStroke(1.dp, YTColors.GoldDark),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Terminal, contentDescription = null, tint = YTColors.Gold, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Show Logs", color = YTColors.Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.setActiveTab(2)
+                                viewModel.dismissCompletedPrompt()
+                            },
+                            border = BorderStroke(1.dp, YTColors.BorderMuted),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Downloaded", color = YTColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.setActiveTab(2)
-                        viewModel.dismissCompletedPrompt()
-                    },
-                ) {
-                    Text("View in Downloaded", color = YTColors.Gold, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
                 TextButton(onClick = viewModel::dismissCompletedPrompt) {
                     Text("Close", color = YTColors.TextSecondary)
                 }

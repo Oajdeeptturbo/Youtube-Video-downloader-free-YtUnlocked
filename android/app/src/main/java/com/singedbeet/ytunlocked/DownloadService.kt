@@ -257,6 +257,7 @@ class DownloadService : Service() {
                         mimeType = exported.mimeType,
                         isAudioOnly = isAudio,
                         sizeBytes = exported.sizeBytes,
+                        thumbnailUrl = task.thumbnailUrl,
                     )
                     _lastCompletedMedia.value = completed
                     _completedPrompt.value = completed

@@ -98,6 +98,7 @@ data class CompletedMediaPrompt(
     val mimeType: String,
     val isAudioOnly: Boolean,
     val sizeBytes: Long,
+    val thumbnailUrl: String = "",
 )
 
 fun formatDuration(seconds: Long?): String {
