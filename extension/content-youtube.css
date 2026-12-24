@@ -25,6 +25,13 @@
   height: 18px;
   border-radius: 4px;
 }
+#yt-unlocked-ext-btn.ytu-shorts-floating {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 9999;
+  margin-bottom: 0;
+}
 
 #yt-unlocked-watch-row {
   margin: 10px 0 6px 0;
@@ -317,10 +324,16 @@
 .ytu-status-line {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   font-size: 12px;
   font-weight: 700;
   color: #f8fafc;
   margin-bottom: 5px;
+}
+#ytu-metrics-txt {
+  flex-shrink: 0;
+  color: #22d3ee;
 }
 .ytu-track {
   height: 7px;

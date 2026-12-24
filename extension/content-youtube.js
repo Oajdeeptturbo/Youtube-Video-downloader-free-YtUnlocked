@@ -488,10 +488,15 @@
     }
     const host =
       document.querySelector("ytd-reel-video-renderer[is-active] #actions") ||
-      document.querySelector("#top-level-buttons-computed") ||
-      document.querySelector("#actions-inner #top-level-buttons-computed");
+      document.querySelector("ytd-reel-video-renderer[is-active] reel-action-bar-view-model") ||
+      document.querySelector("ytd-reel-video-renderer #actions") ||
+      document.querySelector("reel-action-bar-view-model") ||
+      document.querySelector("ytd-reel-player-overlay-renderer #actions") ||
+      document.querySelector("ytd-shorts") ||
+      document.body;
     if (!host) return;
 
+    const isFloating = host.tagName === "YTD-SHORTS" || host === document.body;
     let btn = document.getElementById(BTN_ID);
     if (!btn) {
       btn = document.createElement("button");
@@ -506,7 +511,11 @@
         const active = getWatchInfo();
         chrome.runtime.sendMessage({ type: "OPEN_STUDIO_TAB", videoId: active.videoId });
       });
-      host.prepend(btn);
+    }
+    btn.classList.toggle("ytu-shorts-floating", isFloating);
+    if (btn.parentElement !== host) {
+      if (isFloating) host.appendChild(btn);
+      else host.prepend(btn);
     }
   }
 
