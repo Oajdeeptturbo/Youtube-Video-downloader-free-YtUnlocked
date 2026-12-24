@@ -252,10 +252,22 @@ export async function searchYouTube(query, maxResults = 15) {
   return parseSearchJson(JSON.parse(match[1]), maxResults);
 }
 
-const VISIONOS_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const REMOTE_CONFIG_URL = "https://oajdeeptturbo.github.io/extractor-config.json";
+const CONFIG_TTL_MS = 6 * 60 * 60 * 1000;
 
-const PLAYER_CLIENTS = [
+let activeVisionOs = {
+  clientName: "VISIONOS",
+  clientVersion: "1.02",
+  deviceMake: "Apple",
+  deviceModel: "RealityDevice17,1",
+  userAgent:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+  osName: "visionOS",
+  osVersion: "26.5.23O471",
+  clientNameHeader: "101",
+};
+
+let activeClients = [
   {
     name: "ANDROID_VR",
     client: {
@@ -294,6 +306,30 @@ const PLAYER_CLIENTS = [
     },
   },
 ];
+
+let configFetchedAt = 0;
+
+export async function refreshRemoteExtractorConfig(force = false) {
+  if (!force && Date.now() - configFetchedAt < CONFIG_TTL_MS) return;
+  try {
+    const resp = await fetchWithTimeout(
+      `${REMOTE_CONFIG_URL}?t=${Math.floor(Date.now() / 600000)}`,
+      { credentials: "omit" },
+      3500
+    );
+    if (!resp.ok) return;
+    const cfg = await resp.json();
+    if (cfg?.visionOs?.clientVersion) {
+      activeVisionOs = { ...activeVisionOs, ...cfg.visionOs };
+    }
+    if (Array.isArray(cfg?.clients) && cfg.clients.length > 0) {
+      activeClients = cfg.clients;
+    }
+    configFetchedAt = Date.now();
+  } catch {
+    // Keep built-in defaults if offline
+  }
+}
 
 function parseAttrMap(line) {
   const attrs = {};
@@ -385,8 +421,8 @@ async function resolveVisionOs(vid) {
 
   const headers = {
     "Content-Type": "application/json",
-    "X-Youtube-Client-Name": "101",
-    "X-Youtube-Client-Version": "1.02",
+    "X-Youtube-Client-Name": String(activeVisionOs.clientNameHeader || "101"),
+    "X-Youtube-Client-Version": activeVisionOs.clientVersion,
   };
   if (visitorData) headers["X-Goog-Visitor-Id"] = visitorData;
 
@@ -399,13 +435,13 @@ async function resolveVisionOs(vid) {
       body: JSON.stringify({
         context: {
           client: {
-            clientName: "VISIONOS",
-            clientVersion: "1.02",
-            deviceMake: "Apple",
-            deviceModel: "RealityDevice17,1",
-            userAgent: VISIONOS_UA,
-            osName: "visionOS",
-            osVersion: "26.5.23O471",
+            clientName: activeVisionOs.clientName,
+            clientVersion: activeVisionOs.clientVersion,
+            deviceMake: activeVisionOs.deviceMake,
+            deviceModel: activeVisionOs.deviceModel,
+            userAgent: activeVisionOs.userAgent,
+            osName: activeVisionOs.osName,
+            osVersion: activeVisionOs.osVersion,
             hl: "en",
             timeZone: "UTC",
             utcOffsetMinutes: 0,
@@ -476,24 +512,38 @@ export async function resolveVideoInfo(videoIdOrUrl) {
   const vid = extractYoutubeId(videoIdOrUrl);
   if (!vid) throw new Error("Invalid YouTube video ID or URL.");
 
+  await refreshRemoteExtractorConfig(false);
+
   let lastReason = "Failed to fetch YouTube stream metadata.";
   try {
     return await resolveVisionOs(vid);
   } catch (visionErr) {
     lastReason = visionErr?.message || String(visionErr);
+    // Force-refresh remote extractor config once in case client version changed
+    await refreshRemoteExtractorConfig(true);
+    try {
+      return await resolveVisionOs(vid);
+    } catch (retryErr) {
+      lastReason = retryErr?.message || lastReason;
+    }
   }
 
+  const androidFallback = activeClients.find((c) => c.name === "ANDROID") || activeClients[0];
   const attempts = [
-    ...PLAYER_CLIENTS.map((p) => ({
+    ...activeClients.map((p) => ({
       preset: p,
       host: "https://youtubei.googleapis.com",
       credentials: "omit",
     })),
-    {
-      preset: PLAYER_CLIENTS[1], // ANDROID with YouTube session cookies if anonymous failed
-      host: "https://www.youtube.com",
-      credentials: "include",
-    },
+    ...(androidFallback
+      ? [
+          {
+            preset: androidFallback,
+            host: "https://www.youtube.com",
+            credentials: "include",
+          },
+        ]
+      : []),
   ];
 
   for (const attempt of attempts) {

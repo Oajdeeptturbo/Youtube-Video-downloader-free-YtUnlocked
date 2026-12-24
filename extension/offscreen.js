@@ -31,6 +31,10 @@ async function getFFmpegCore() {
           }
         });
         return core;
+      })
+      .catch((err) => {
+        ffmpegCorePromise = null;
+        throw err;
       });
   }
   return ffmpegCorePromise;
@@ -324,9 +328,12 @@ async function runJob(msg) {
       cleanupNames.push(outName);
 
       const args = ["-y"];
+      const inputNames = [];
       if (vBuf) {
         core.FS.writeFile(inVideo, vBuf);
+        vBuf = null; // Free JS buffer once copied into WASM FS
         cleanupNames.push(inVideo);
+        inputNames.push(inVideo);
         if (hasTrim) {
           args.push("-ss", String(Math.max(0, trimStartSec - vOffset).toFixed(2)), "-to", String(Math.max(0.1, trimEndSec - vOffset).toFixed(2)));
         }
@@ -334,7 +341,9 @@ async function runJob(msg) {
       }
       if (aBuf) {
         core.FS.writeFile(inAudio, aBuf);
+        aBuf = null; // Free JS buffer once copied into WASM FS
         cleanupNames.push(inAudio);
+        inputNames.push(inAudio);
         if (hasTrim) {
           args.push("-ss", String(Math.max(0, trimStartSec - aOffset).toFixed(2)), "-to", String(Math.max(0.1, trimEndSec - aOffset).toFixed(2)));
         }
@@ -358,14 +367,21 @@ async function runJob(msg) {
 
       sendLog("ffmpeg", `Running: ffmpeg ${args.join(" ")}`);
       const rc = core.exec(...args);
+      for (const n of inputNames) {
+        try { core.FS.unlink(n); } catch {}
+      }
       if (rc !== 0) {
+        ffmpegCorePromise = null;
         throw new Error(`FFmpeg WASM exited with code ${rc}`);
       }
       finalBytes = new Uint8Array(core.FS.readFile(outName));
+      try { core.FS.unlink(outName); } catch {}
     }
 
     sendProgress(jobId, 0.98, "98% • Saving", "Handing file off to browser Downloads...");
+    const sizeBytes = finalBytes.byteLength;
     const blob = new Blob([finalBytes], { type: mimeType });
+    finalBytes = null;
     const blobUrl = URL.createObjectURL(blob);
 
     chrome.runtime.sendMessage({
@@ -376,9 +392,12 @@ async function runJob(msg) {
       filename,
       mode,
       blobUrl,
-      sizeBytes: finalBytes.byteLength,
+      sizeBytes,
     });
   } catch (err) {
+    if (/abort|memory|wasm/i.test(String(err?.message || err))) {
+      ffmpegCorePromise = null;
+    }
     if (!signal.aborted && err?.name !== "AbortError" && err?.message !== "Cancelled") {
       chrome.runtime.sendMessage({
         type: "OFFSCREEN_ERROR",

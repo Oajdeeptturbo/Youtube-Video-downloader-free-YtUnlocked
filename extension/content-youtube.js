@@ -1,6 +1,7 @@
 (() => {
   const BTN_ID = "yt-unlocked-ext-btn";
   const ROW_ID = "yt-unlocked-watch-row";
+  const SHORTS_POPUP_ID = "yt-unlocked-shorts-popup";
   const GITHUB_URL = "https://github.com/Oajdeeptturbo/Youtube-Video-downloader-free-YtUnlocked";
 
   let selectedMode = "video_audio";
@@ -78,6 +79,7 @@
 
     return {
       videoId,
+      isShorts,
       url: `https://www.youtube.com/watch?v=${videoId}`,
       title,
       channel,
@@ -481,9 +483,188 @@
     pre.scrollTop = pre.scrollHeight;
   }
 
+  function buildShortsPopup() {
+    const pop = document.createElement("div");
+    pop.id = SHORTS_POPUP_ID;
+    pop.className = "hidden";
+    const iconUrl = chrome.runtime.getURL("icons/icon32.png");
+    pop.innerHTML = `
+      <div class="ytu-sp-head">
+        <div class="ytu-sp-brand">
+          <img src="${iconUrl}" alt="" class="ytu-logo" />
+          <span class="ytu-pill">YT</span>
+          <span class="ytu-word">UNLOCKED</span>
+          <span class="ytu-sp-tag">SHORTS</span>
+          <span class="ytu-engine-pill" id="ytu-sp-engine">Auto</span>
+        </div>
+        <div class="ytu-sp-head-btns">
+          <button type="button" class="ytu-btn sm" id="ytu-sp-studio" title="Open Full Studio">Studio ↗</button>
+          <button type="button" class="ytu-btn sm" id="ytu-sp-close" title="Close">✕</button>
+        </div>
+      </div>
+
+      <div class="ytu-sp-title" id="ytu-sp-title">Ready to download full Short clip</div>
+
+      <div class="ytu-sp-label">Stream Mode</div>
+      <div class="ytu-group" id="ytu-sp-mode-chips">
+        <button type="button" class="ytu-chip active" data-accent="crimson" data-val="video_audio">Video + Audio</button>
+        <button type="button" class="ytu-chip" data-accent="crimson" data-val="video_only">Video Only</button>
+        <button type="button" class="ytu-chip" data-accent="crimson" data-val="audio_only">Audio (MP3)</button>
+      </div>
+
+      <div class="ytu-sp-label" id="ytu-sp-q-label">Download Full Clip in Resolution</div>
+      <div class="ytu-group" id="ytu-sp-quality-chips">
+        <button type="button" class="ytu-chip" data-accent="gold" data-val="720p">720p</button>
+        <button type="button" class="ytu-chip active" data-accent="gold" data-val="1080p">1080p</button>
+        <button type="button" class="ytu-chip" data-accent="gold" data-val="2K (1440p)">2K</button>
+        <button type="button" class="ytu-chip" data-accent="gold" data-val="4K (2160p)">4K</button>
+      </div>
+
+      <div class="ytu-sp-actions">
+        <button type="button" class="ytu-dl-btn ytu-sp-dl" id="ytu-sp-dl">Download Full Clip</button>
+        <button type="button" class="ytu-btn ytu-danger hidden" id="ytu-sp-cancel">Cancel</button>
+      </div>
+
+      <div class="ytu-progress-strip hidden" id="ytu-sp-progress">
+        <div class="ytu-status-line">
+          <span id="ytu-sp-status">Preparing...</span>
+          <span id="ytu-sp-metrics"></span>
+        </div>
+        <div class="ytu-track"><div class="ytu-fill" id="ytu-sp-fill"></div></div>
+        <div class="ytu-detail-txt" id="ytu-sp-detail"></div>
+      </div>
+
+      <div class="ytu-done-strip hidden" id="ytu-sp-done">
+        <div class="ytu-done-info">
+          <div class="ytu-done-title" id="ytu-sp-done-title">Download Complete</div>
+          <div class="ytu-done-meta" id="ytu-sp-done-meta"></div>
+        </div>
+        <div class="ytu-done-btns">
+          <button type="button" class="ytu-btn ytu-emerald sm" id="ytu-sp-open">Open</button>
+          <button type="button" class="ytu-btn ytu-cyan sm" id="ytu-sp-folder">Folder</button>
+        </div>
+      </div>
+    `;
+
+    const q = (sel) => pop.querySelector(sel);
+    let spMode = "video_audio";
+    let spQuality = "1080p";
+
+    const bind = (id, cb) => {
+      const g = q(id);
+      g.addEventListener("click", (e) => {
+        const b = e.target.closest(".ytu-chip");
+        if (!b || b.disabled) return;
+        g.querySelectorAll(".ytu-chip").forEach((c) => c.classList.remove("active"));
+        b.classList.add("active");
+        cb(b.dataset.val);
+      });
+    };
+
+    bind("#ytu-sp-mode-chips", (val) => {
+      spMode = val;
+      const isAudio = val === "audio_only";
+      pop.querySelectorAll("#ytu-sp-quality-chips .ytu-chip").forEach((b) => (b.disabled = isAudio));
+      q("#ytu-sp-q-label").textContent = isAudio ? "Audio Output (192 kbps MP3)" : "Download Full Clip in Resolution";
+      q("#ytu-sp-dl").textContent = isAudio ? "Download Full Audio (MP3)" : "Download Full Clip";
+    });
+
+    bind("#ytu-sp-quality-chips", (val) => {
+      spQuality = val;
+    });
+
+    q("#ytu-sp-close").addEventListener("click", () => pop.classList.add("hidden"));
+    q("#ytu-sp-studio").addEventListener("click", () => {
+      const active = getWatchInfo();
+      chrome.runtime.sendMessage({ type: "OPEN_STUDIO_TAB", videoId: active.videoId });
+    });
+
+    q("#ytu-sp-dl").addEventListener("click", () => {
+      const meta = readPageMetadata();
+      if (!meta?.videoId) return;
+      q("#ytu-sp-done").classList.add("hidden");
+      q("#ytu-sp-progress").classList.remove("hidden");
+      chrome.runtime.sendMessage(
+        {
+          type: "START_DOWNLOAD",
+          payload: {
+            videoId: meta.videoId,
+            url: meta.url,
+            title: meta.title,
+            thumbnailUrl: meta.thumbnailUrl,
+            mode: spMode,
+            quality: spQuality,
+            trimEnabled: false,
+            trimStartSec: 0,
+            trimEndSec: 0,
+          },
+        },
+        (res) => {
+          const rtErr = chrome.runtime.lastError;
+          if (rtErr || (res && !res.ok)) {
+            q("#ytu-sp-status").textContent = "Error";
+            q("#ytu-sp-detail").textContent = rtErr?.message || res?.error || "Failed to start.";
+          }
+        }
+      );
+    });
+
+    q("#ytu-sp-cancel").addEventListener("click", () => {
+      chrome.runtime.sendMessage({ type: "CANCEL_DOWNLOAD" });
+    });
+    q("#ytu-sp-open").addEventListener("click", () => {
+      if (lastCompletedInfo?.downloadId != null) {
+        chrome.runtime.sendMessage({ type: "OPEN_DOWNLOAD_FILE", downloadId: lastCompletedInfo.downloadId });
+      }
+    });
+    q("#ytu-sp-folder").addEventListener("click", () => {
+      if (lastCompletedInfo?.downloadId != null) {
+        chrome.runtime.sendMessage({ type: "SHOW_DOWNLOAD_FOLDER", downloadId: lastCompletedInfo.downloadId });
+      }
+    });
+
+    chrome.runtime.sendMessage({ type: "GET_INIT_DATA" }, (res) => {
+      if (!chrome.runtime.lastError && res?.ok) {
+        applyStateToShortsPopup(pop, res.state, true);
+      }
+    });
+
+    return pop;
+  }
+
+  function applyStateToShortsPopup(pop, st, isInitial = false) {
+    if (!pop || !st) return;
+    const q = (sel) => pop.querySelector(sel);
+    q("#ytu-sp-engine").textContent =
+      st.engineMode === "render" ? "Render" : st.engineMode === "browser" ? "WASM" : "Auto";
+    const hasProgress = st.isDownloading || (st.progressFraction > 0 && st.progressFraction < 1) || String(st.statusText || "").startsWith("Error");
+    q("#ytu-sp-progress").classList.toggle("hidden", !hasProgress && !st.isDownloading);
+    q("#ytu-sp-status").textContent = st.statusText || "Ready.";
+    q("#ytu-sp-metrics").textContent = st.metricsText || "";
+    q("#ytu-sp-detail").textContent = st.detailText || "";
+    q("#ytu-sp-fill").style.width = `${Math.round((st.progressFraction || 0) * 100)}%`;
+    q("#ytu-sp-dl").disabled = Boolean(st.isDownloading);
+    q("#ytu-sp-cancel").classList.toggle("hidden", !st.isDownloading);
+
+    if (st.lastCompleted) {
+      if (isInitial) {
+        lastSeenCompletedId = st.lastCompleted.downloadId;
+        lastCompletedInfo = st.lastCompleted;
+      } else if (st.lastCompleted.downloadId !== lastSeenCompletedId) {
+        lastSeenCompletedId = st.lastCompleted.downloadId;
+        lastCompletedInfo = st.lastCompleted;
+        q("#ytu-sp-done-title").textContent = "Saved Full Short!";
+        const mb = st.lastCompleted.sizeBytes ? `${(st.lastCompleted.sizeBytes / (1024 * 1024)).toFixed(1)} MB • ` : "";
+        q("#ytu-sp-done-meta").textContent = `${mb}${st.lastCompleted.filename}`;
+        q("#ytu-sp-done").classList.remove("hidden");
+      }
+    }
+  }
+
   function injectShortsButton(videoId) {
     if (!videoId) {
       document.getElementById(BTN_ID)?.remove();
+      document.getElementById(SHORTS_POPUP_ID)?.remove();
       return;
     }
     const host =
@@ -498,18 +679,29 @@
 
     const isFloating = host.tagName === "YTD-SHORTS" || host === document.body;
     let btn = document.getElementById(BTN_ID);
+    let pop = document.getElementById(SHORTS_POPUP_ID);
+    if (!pop) {
+      pop = buildShortsPopup();
+      document.body.appendChild(pop);
+    }
+
     if (!btn) {
       btn = document.createElement("button");
       btn.id = BTN_ID;
       btn.type = "button";
-      btn.title = "Open in YT Unlocked Studio (720p-4K, MP3, Trim)";
+      btn.title = "Download Full Short (720p-4K or MP3)";
       const iconUrl = chrome.runtime.getURL("icons/icon32.png");
       btn.innerHTML = `<img src="${iconUrl}" alt="" /><span>YT Unlocked</span>`;
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const active = getWatchInfo();
-        chrome.runtime.sendMessage({ type: "OPEN_STUDIO_TAB", videoId: active.videoId });
+        const activePop = document.getElementById(SHORTS_POPUP_ID);
+        if (!activePop) return;
+        const meta = readPageMetadata();
+        if (meta?.title) {
+          activePop.querySelector("#ytu-sp-title").textContent = meta.title;
+        }
+        activePop.classList.toggle("hidden");
       });
     }
     btn.classList.toggle("ytu-shorts-floating", isFloating);
@@ -554,6 +746,7 @@
     const { isWatch, isShorts, videoId } = getWatchInfo();
     if (isWatch && videoId) {
       document.getElementById(BTN_ID)?.remove();
+      document.getElementById(SHORTS_POPUP_ID)?.remove();
       injectWatchRow(videoId);
     } else if (isShorts && videoId) {
       document.getElementById(ROW_ID)?.remove();
@@ -561,6 +754,7 @@
     } else {
       document.getElementById(ROW_ID)?.remove();
       document.getElementById(BTN_ID)?.remove();
+      document.getElementById(SHORTS_POPUP_ID)?.remove();
     }
   }
 
@@ -572,10 +766,13 @@
       return false;
     }
     const row = document.getElementById(ROW_ID);
-    if (!row) return false;
-    if (msg.type === "YTU_STATE") applyStateToRow(row, msg.state, false);
-    if (msg.type === "YTU_LOG_LINES") appendLogsToRow(row, msg.lines);
-    if (msg.type === "YTU_LOGS_CLEARED") {
+    const pop = document.getElementById(SHORTS_POPUP_ID);
+    if (msg.type === "YTU_STATE") {
+      if (row) applyStateToRow(row, msg.state, false);
+      if (pop) applyStateToShortsPopup(pop, msg.state, false);
+    }
+    if (msg.type === "YTU_LOG_LINES" && row) appendLogsToRow(row, msg.lines);
+    if (msg.type === "YTU_LOGS_CLEARED" && row) {
       const pre = row.querySelector("#ytu-term-body");
       if (pre) pre.textContent = "";
     }

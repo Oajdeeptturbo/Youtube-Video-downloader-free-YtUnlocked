@@ -18,6 +18,8 @@ const el = {
   selTitle: document.getElementById("sel-title"),
   selSub: document.getElementById("sel-sub"),
   qualityLabel: document.getElementById("quality-label"),
+  clipRangeLabel: document.getElementById("clip-range-label"),
+  trimChips: document.getElementById("trim-chips"),
   trimBox: document.getElementById("trim-box"),
   trimStart: document.getElementById("trim-start"),
   trimEnd: document.getElementById("trim-end"),
@@ -57,6 +59,7 @@ let selectedVideo = null;
 let selectedMode = "video_audio";
 let selectedQuality = "1080p";
 let trimEnabled = false;
+let isShortsContext = false;
 let maxDurationSec = 300;
 let lastSeenCompletedId = null;
 let lastCompletedInfo = null;
@@ -96,7 +99,9 @@ bindChipGroup("mode-chips", (val) => {
   const isAudio = val === "audio_only";
   document.querySelectorAll("#quality-chips .bubble-chip").forEach((b) => (b.disabled = isAudio));
   el.qualityLabel.textContent = isAudio ? "Audio Output (192 kbps MP3)" : "Video Quality (720p – 4K)";
-  el.downloadBtn.textContent = isAudio ? "Download Audio (MP3)" : "Download Selected Video";
+  el.downloadBtn.textContent = isAudio
+    ? isShortsContext ? "Download Full Audio (MP3)" : "Download Audio (MP3)"
+    : isShortsContext ? "Download Full Short" : "Download Selected Video";
 });
 
 bindChipGroup("quality-chips", (val) => {
@@ -131,8 +136,27 @@ el.trimEnd.addEventListener("change", () => {
   if (s != null && e != null) syncTrimUI(s, e);
 });
 
+function applyShortsMode(isShort) {
+  isShortsContext = Boolean(isShort);
+  el.clipRangeLabel?.classList.toggle("hidden", isShortsContext);
+  el.trimChips?.classList.toggle("hidden", isShortsContext);
+  if (isShortsContext) {
+    trimEnabled = false;
+    el.trimBox.classList.add("hidden");
+    el.trimChips?.querySelectorAll(".bubble-chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.val === "full");
+    });
+  }
+  const isAudio = selectedMode === "audio_only";
+  el.downloadBtn.textContent = isAudio
+    ? isShortsContext ? "Download Full Audio (MP3)" : "Download Audio (MP3)"
+    : isShortsContext ? "Download Full Short" : "Download Selected Video";
+}
+
 function selectVideo(item, { preserveTrim = false } = {}) {
   selectedVideo = item;
+  const shortByUrl = /youtube\.com\/shorts\//.test(el.searchInput.value) || Boolean(item.isShorts);
+  applyShortsMode(shortByUrl);
   el.selTitle.textContent = item.title;
   el.selSub.textContent = `${item.channel} • ${item.durationText}`;
   if (item.thumbnailUrl) {
