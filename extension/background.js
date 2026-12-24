@@ -6,21 +6,33 @@ import {
   selectStreams,
 } from "./youtube-api.js";
 
+const DEFAULT_RENDER_URL = "https://novalaunch-ytdlp-api.onrender.com";
 const MAX_LOGS = 400;
+
 const state = {
   isDownloading: false,
   currentTitle: "",
   statusText: "Ready.",
-  detailText: "Idle — browser network + FFmpeg WASM ready.",
+  detailText: "Idle — Auto engine ready (Browser FFmpeg WASM + Render yt-dlp).",
   progressFraction: 0,
   metricsText: "",
   activeJobId: null,
+  activeBackend: "browser", // 'browser' | 'render'
+  activeRenderJobId: null,
   lastCompleted: null,
   logs: [],
   showTerminal: false,
+  engineMode: "auto", // 'auto' | 'browser' | 'render'
+  renderUrl: DEFAULT_RENDER_URL,
+  renderHealth: null,
 };
 
 const activeBlobDownloads = new Map();
+let renderPollTimer = null;
+
+function cleanRenderUrl(url) {
+  return String(url || DEFAULT_RENDER_URL).trim().replace(/\/+$/, "") || DEFAULT_RENDER_URL;
+}
 
 function appendLog(tag, message) {
   const text = String(message || "").replace(/\r/g, "\n");
@@ -41,21 +53,26 @@ function appendLog(tag, message) {
   }
 }
 
+function stateSnapshot() {
+  return {
+    isDownloading: state.isDownloading,
+    currentTitle: state.currentTitle,
+    statusText: state.statusText,
+    detailText: state.detailText,
+    progressFraction: state.progressFraction,
+    metricsText: state.metricsText,
+    activeJobId: state.activeJobId,
+    activeBackend: state.activeBackend,
+    lastCompleted: state.lastCompleted,
+    showTerminal: state.showTerminal,
+    engineMode: state.engineMode,
+    renderUrl: state.renderUrl,
+    renderHealth: state.renderHealth,
+  };
+}
+
 function broadcastState() {
-  broadcastEvent({
-    type: "YTU_STATE",
-    state: {
-      isDownloading: state.isDownloading,
-      currentTitle: state.currentTitle,
-      statusText: state.statusText,
-      detailText: state.detailText,
-      progressFraction: state.progressFraction,
-      metricsText: state.metricsText,
-      activeJobId: state.activeJobId,
-      lastCompleted: state.lastCompleted,
-      showTerminal: state.showTerminal,
-    },
-  });
+  broadcastEvent({ type: "YTU_STATE", state: stateSnapshot() });
 }
 
 function broadcastEvent(payload) {
@@ -96,6 +113,203 @@ chrome.downloads.onChanged.addListener((delta) => {
   }
 });
 
+async function checkRenderHealth() {
+  const base = cleanRenderUrl(state.renderUrl);
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 35000);
+    const resp = await fetch(`${base}/api/health`, { signal: controller.signal });
+    clearTimeout(t);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    state.renderHealth = {
+      ok: Boolean(data.ok),
+      ytDlpVersion: data.yt_dlp_version || "unknown",
+      ffmpegAvailable: Boolean(data.ffmpeg_available),
+      checkedAt: Date.now(),
+    };
+    appendLog("render", `Connected to ${base} (yt-dlp ${state.renderHealth.ytDlpVersion})`);
+  } catch (err) {
+    state.renderHealth = { ok: false, error: err?.message || "Unreachable", checkedAt: Date.now() };
+    appendLog("WARN", `Render health check failed: ${state.renderHealth.error}`);
+  }
+  broadcastState();
+  return state.renderHealth;
+}
+
+async function searchViaRender(query, maxResults = 12) {
+  const base = cleanRenderUrl(state.renderUrl);
+  appendLog("render", `Searching via Render yt-dlp (${base}): ${query}`);
+  const resp = await fetch(`${base}/api/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, max_results: maxResults }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.detail || `Render search HTTP ${resp.status}`);
+  }
+  return (data.results || []).map((r) => ({
+    videoId: r.video_id,
+    title: r.title,
+    url: r.url,
+    channel: r.channel,
+    durationSeconds: r.duration_seconds ?? null,
+    durationText: r.duration_text || "Unknown",
+    viewsText: r.view_count_text || "",
+    thumbnailUrl: r.thumbnail_url || `https://i.ytimg.com/vi/${r.video_id}/hqdefault.jpg`,
+  }));
+}
+
+async function runSearchWithMode(query, maxResults = 15) {
+  if (state.engineMode === "render") {
+    return searchViaRender(query, maxResults);
+  }
+  try {
+    return await searchYouTube(query, maxResults);
+  } catch (browserErr) {
+    if (state.engineMode === "auto") {
+      appendLog("WARN", `Browser search failed (${browserErr.message}); falling back to Render yt-dlp...`);
+      return searchViaRender(query, maxResults);
+    }
+    throw browserErr;
+  }
+}
+
+function stopRenderPoll() {
+  if (renderPollTimer) {
+    clearInterval(renderPollTimer);
+    renderPollTimer = null;
+  }
+}
+
+async function startRenderDownload(payload, jobId) {
+  const base = cleanRenderUrl(state.renderUrl);
+  const modeLabelMap = {
+    video_audio: "Video + Audio",
+    video_only: "Video Only",
+    audio_only: "Audio Only",
+  };
+  const modeLabel = modeLabelMap[payload.mode] || "Video + Audio";
+  const quality = payload.quality || "1080p";
+  const trimEnabled = Boolean(payload.trimEnabled);
+  const trimStart = trimEnabled ? formatDuration(payload.trimStartSec || 0) : "";
+  const trimEnd = trimEnabled ? formatDuration(payload.trimEndSec || 0) : "";
+  const targetUrl = payload.url || `https://www.youtube.com/watch?v=${payload.videoId}`;
+
+  state.activeBackend = "render";
+  state.statusText = `Render yt-dlp: ${state.currentTitle}`;
+  state.detailText = "Starting yt-dlp + FFmpeg job on Render backend...";
+  state.progressFraction = 0.05;
+  state.metricsText = "Render Queued";
+  broadcastState();
+
+  appendLog("render", `Starting Render yt-dlp download [${modeLabel} / ${quality}]: ${targetUrl}`);
+  const resp = await fetch(`${base}/api/download`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: targetUrl,
+      quality,
+      stream_mode: modeLabel,
+      trim_start: trimStart,
+      trim_end: trimEnd,
+    }),
+  });
+  const startData = await resp.json().catch(() => ({}));
+  if (!resp.ok || !startData.job_id) {
+    throw new Error(startData.detail || `Render download HTTP ${resp.status}`);
+  }
+  const renderJobId = startData.job_id;
+  state.activeRenderJobId = renderJobId;
+
+  stopRenderPoll();
+  renderPollTimer = setInterval(async () => {
+    if (!state.isDownloading || state.activeJobId !== jobId) {
+      stopRenderPoll();
+      return;
+    }
+    try {
+      const jr = await fetch(`${base}/api/jobs/${renderJobId}`);
+      if (!jr.ok) throw new Error(`Render job status HTTP ${jr.status}`);
+      const job = await jr.json();
+
+      const pct = Math.max(0, Math.min(100, Number(job.percent || 0)));
+      state.progressFraction = pct / 100;
+      state.metricsText = `${pct.toFixed(0)}% • ${job.speed || "--"} • ETA ${job.eta || "--"}`;
+      state.detailText =
+        job.status === "processing"
+          ? "Merging / trimming with FFmpeg on Render..."
+          : job.status === "completed"
+            ? "Downloading processed file into Chrome Downloads..."
+            : `Render yt-dlp downloading (${pct.toFixed(1)}%)...`;
+      broadcastState();
+
+      if (job.status === "completed") {
+        stopRenderPoll();
+        const dlUrl = `${base}/api/file/${renderJobId}`;
+        const fname = sanitizeFilename(job.filename || `${state.currentTitle}.mp4`);
+        chrome.downloads.download({ url: dlUrl, filename: fname, saveAs: false }, (downloadId) => {
+          const dlErr = chrome.runtime.lastError;
+          if (dlErr || downloadId == null) {
+            const errMsg = dlErr?.message || "Browser failed saving Render file.";
+            state.isDownloading = false;
+            state.activeJobId = null;
+            state.activeRenderJobId = null;
+            state.progressFraction = 0;
+            state.statusText = `Error: ${errMsg}`;
+            state.detailText = `Failed: ${errMsg}`;
+            state.metricsText = "Failed";
+            appendLog("ERROR", errMsg);
+            broadcastState();
+            return;
+          }
+          state.isDownloading = false;
+          state.activeJobId = null;
+          state.activeRenderJobId = null;
+          state.progressFraction = 1;
+          state.statusText = `Saved (Render yt-dlp): ${job.filename || fname}`;
+          state.detailText = "Completed via Render yt-dlp — saved to browser Downloads";
+          state.metricsText = "100% • Complete";
+          state.lastCompleted = {
+            downloadId,
+            title: state.currentTitle,
+            filename: job.filename || fname,
+            thumbnailUrl: payload.thumbnailUrl || `https://i.ytimg.com/vi/${payload.videoId}/hqdefault.jpg`,
+            sizeBytes: Number(job.filesize_bytes || 0),
+            mode: payload.mode || "video_audio",
+          };
+          appendLog("done", `Render download saved '${state.lastCompleted.filename}' (id=${downloadId})`);
+          broadcastState();
+        });
+      } else if (job.status === "error" || job.status === "cancelled") {
+        stopRenderPoll();
+        const errMsg = job.error || "Render yt-dlp job failed.";
+        state.isDownloading = false;
+        state.activeJobId = null;
+        state.activeRenderJobId = null;
+        state.progressFraction = 0;
+        state.statusText = job.status === "cancelled" ? "Cancelled." : `Error: ${errMsg}`;
+        state.detailText = job.status === "cancelled" ? "Cancelled by user." : `Failed: ${errMsg}`;
+        state.metricsText = job.status === "cancelled" ? "Cancelled" : "Failed";
+        appendLog(job.status === "cancelled" ? "render" : "ERROR", state.detailText);
+        broadcastState();
+      }
+    } catch (pollErr) {
+      stopRenderPoll();
+      state.isDownloading = false;
+      state.activeJobId = null;
+      state.activeRenderJobId = null;
+      state.progressFraction = 0;
+      state.statusText = `Error: ${pollErr.message}`;
+      state.detailText = `Failed: ${pollErr.message}`;
+      state.metricsText = "Failed";
+      appendLog("ERROR", pollErr.message);
+      broadcastState();
+    }
+  }, 750);
+}
+
 async function handleStartDownload(payload) {
   if (state.isDownloading) {
     throw new Error("A download is already in progress. Cancel or wait for it to finish.");
@@ -114,11 +328,31 @@ async function handleStartDownload(payload) {
 
   state.isDownloading = true;
   state.activeJobId = jobId;
+  state.activeRenderJobId = null;
   state.currentTitle = payload.title || "Resolving YouTube video...";
   state.statusText = `Preparing: ${state.currentTitle}`;
-  state.detailText = "Fetching YouTube streams via your browser connection...";
   state.progressFraction = 0.02;
   state.metricsText = "Starting...";
+
+  if (state.engineMode === "render") {
+    try {
+      await startRenderDownload(payload, jobId);
+      return;
+    } catch (err) {
+      state.isDownloading = false;
+      state.activeJobId = null;
+      state.progressFraction = 0;
+      state.metricsText = "Failed";
+      state.statusText = `Error: ${err.message}`;
+      state.detailText = `Failed: ${err.message}`;
+      appendLog("ERROR", err.message);
+      broadcastState();
+      throw err;
+    }
+  }
+
+  state.activeBackend = "browser";
+  state.detailText = "Fetching YouTube streams via your browser connection...";
   broadcastState();
 
   try {
@@ -159,8 +393,18 @@ async function handleStartDownload(payload) {
       audioBytes: Number(picked.audioStream?.contentLength || 0),
       trimStartSec,
       trimEndSec,
+      rawPayload: payload,
     });
   } catch (err) {
+    if (state.engineMode === "auto") {
+      appendLog("WARN", `Browser extraction hit error (${err.message}); switching to Render yt-dlp...`);
+      try {
+        await startRenderDownload(payload, jobId);
+        return;
+      } catch (renderErr) {
+        err = renderErr;
+      }
+    }
     state.isDownloading = false;
     state.activeJobId = null;
     state.progressFraction = 0;
@@ -175,26 +419,11 @@ async function handleStartDownload(payload) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
-
   if (msg.target === "offscreen") return false;
 
   switch (msg.type) {
     case "GET_INIT_DATA": {
-      sendResponse({
-        ok: true,
-        state: {
-          isDownloading: state.isDownloading,
-          currentTitle: state.currentTitle,
-          statusText: state.statusText,
-          detailText: state.detailText,
-          progressFraction: state.progressFraction,
-          metricsText: state.metricsText,
-          activeJobId: state.activeJobId,
-          lastCompleted: state.lastCompleted,
-          showTerminal: state.showTerminal,
-        },
-        logs: state.logs,
-      });
+      sendResponse({ ok: true, state: stateSnapshot(), logs: state.logs });
       return false;
     }
     case "SET_SHOW_TERMINAL": {
@@ -204,6 +433,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ ok: true });
       return false;
     }
+    case "SET_ENGINE_CONFIG": {
+      if (["auto", "browser", "render"].includes(msg.engineMode)) {
+        state.engineMode = msg.engineMode;
+      }
+      if (msg.renderUrl) {
+        state.renderUrl = cleanRenderUrl(msg.renderUrl);
+      }
+      chrome.storage.local.set({
+        engineMode: state.engineMode,
+        renderUrl: state.renderUrl,
+      });
+      appendLog("engine", `Engine mode -> ${state.engineMode} (Render: ${state.renderUrl})`);
+      broadcastState();
+      sendResponse({ ok: true });
+      return false;
+    }
+    case "CHECK_RENDER_HEALTH": {
+      checkRenderHealth().then((health) => sendResponse({ ok: true, health }));
+      return true;
+    }
     case "CLEAR_LOGS": {
       state.logs = [];
       broadcastEvent({ type: "YTU_LOGS_CLEARED" });
@@ -211,8 +460,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return false;
     }
     case "SEARCH_YOUTUBE": {
-      appendLog("search", `Searching: ${msg.query}`);
-      searchYouTube(msg.query, msg.maxResults || 15)
+      appendLog("search", `Searching (${state.engineMode}): ${msg.query}`);
+      runSearchWithMode(msg.query, msg.maxResults || 15)
         .then((items) => sendResponse({ ok: true, items }))
         .catch((err) => {
           appendLog("ERROR", `Search error: ${err.message}`);
@@ -233,6 +482,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return true;
     }
     case "CANCEL_DOWNLOAD": {
+      stopRenderPoll();
+      if (state.activeBackend === "render" && state.activeRenderJobId) {
+        const base = cleanRenderUrl(state.renderUrl);
+        fetch(`${base}/api/cancel/${state.activeRenderJobId}`, { method: "POST" }).catch(() => {});
+      }
       if (state.activeJobId) {
         chrome.runtime
           .sendMessage({
@@ -244,6 +498,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       state.isDownloading = false;
       state.activeJobId = null;
+      state.activeRenderJobId = null;
       state.progressFraction = 0;
       state.statusText = "Cancelled.";
       state.detailText = "Download cancelled by user.";
@@ -259,6 +514,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ ok: true });
       return false;
     }
+    case "OPEN_SITE_STUDIO": {
+      chrome.tabs.create({ url: "https://oajdeeptturbo.github.io/#downloader" });
+      sendResponse({ ok: true });
+      return false;
+    }
     case "OPEN_DOWNLOAD_FILE": {
       if (msg.downloadId != null) chrome.downloads.open(msg.downloadId);
       sendResponse({ ok: true });
@@ -269,7 +529,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ ok: true });
       return false;
     }
-    // Messages emitted back from offscreen.js
     case "OFFSCREEN_LOG": {
       appendLog(msg.tag || "ffmpeg", msg.message);
       return false;
@@ -309,7 +568,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           state.activeJobId = null;
           state.progressFraction = 1;
           state.statusText = `Saved: ${msg.filename}`;
-          state.detailText = `Completed — saved to your browser Downloads folder`;
+          state.detailText = "Completed via Browser FFmpeg WASM — saved to Downloads";
           state.metricsText = "100% • Complete";
           state.lastCompleted = {
             downloadId,
@@ -327,6 +586,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     case "OFFSCREEN_ERROR": {
       if (msg.jobId !== state.activeJobId) return false;
+      if (state.engineMode === "auto" && msg.rawPayload) {
+        appendLog("WARN", `Browser stream failed (${msg.error}); switching to Render yt-dlp...`);
+        startRenderDownload(msg.rawPayload, msg.jobId).catch((renderErr) => {
+          state.isDownloading = false;
+          state.activeJobId = null;
+          state.progressFraction = 0;
+          state.statusText = `Error: ${renderErr.message}`;
+          state.detailText = `Failed: ${renderErr.message}`;
+          state.metricsText = "Failed";
+          appendLog("ERROR", renderErr.message);
+          broadcastState();
+        });
+        return false;
+      }
       state.isDownloading = false;
       state.activeJobId = null;
       state.progressFraction = 0;
@@ -342,8 +615,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 });
 
-chrome.storage.local.get(["showTerminal"], (res) => {
-  if (typeof res.showTerminal === "boolean") {
-    state.showTerminal = res.showTerminal;
+chrome.storage.local.get(["showTerminal", "engineMode", "renderUrl"], (res) => {
+  if (typeof res.showTerminal === "boolean") state.showTerminal = res.showTerminal;
+  if (["auto", "browser", "render"].includes(res.engineMode)) state.engineMode = res.engineMode;
+  if (typeof res.renderUrl === "string" && res.renderUrl.trim()) {
+    state.renderUrl = cleanRenderUrl(res.renderUrl);
   }
 });

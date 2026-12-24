@@ -224,6 +224,7 @@ async function runJob(msg) {
         type: "OFFSCREEN_ERROR",
         jobId,
         error: err?.message || String(err),
+        rawPayload: msg.rawPayload || null,
       });
     }
   } finally {

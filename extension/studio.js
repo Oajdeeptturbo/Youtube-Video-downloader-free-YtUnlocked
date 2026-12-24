@@ -6,6 +6,8 @@ if (params.get("mode") === "popup") {
 const el = {
   betaBanner: document.getElementById("beta-banner"),
   betaClose: document.getElementById("beta-close"),
+  engineBadge: document.getElementById("engine-badge"),
+  siteBtn: document.getElementById("site-btn"),
   expandBtn: document.getElementById("expand-btn"),
   optionsBtn: document.getElementById("options-btn"),
   searchInput: document.getElementById("search-input"),
@@ -36,6 +38,10 @@ const el = {
   optionsModal: document.getElementById("options-modal"),
   optionsClose: document.getElementById("options-close"),
   toggleTerminal: document.getElementById("toggle-terminal"),
+  engineModeSelect: document.getElementById("engine-mode-select"),
+  renderUrlInput: document.getElementById("render-url-input"),
+  testRenderBtn: document.getElementById("test-render-btn"),
+  renderHealthTxt: document.getElementById("render-health-txt"),
   doneModal: document.getElementById("done-modal"),
   doneClose: document.getElementById("done-close"),
   doneThumb: document.getElementById("done-thumb"),
@@ -224,6 +230,9 @@ el.cancelBtn.addEventListener("click", () => {
 });
 
 el.betaClose.addEventListener("click", () => el.betaBanner.classList.add("hidden"));
+el.siteBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "OPEN_SITE_STUDIO" });
+});
 el.expandBtn.addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "OPEN_STUDIO_TAB", videoId: selectedVideo?.videoId || "" });
 });
@@ -232,6 +241,42 @@ el.optionsBtn.addEventListener("click", () => el.optionsModal.classList.remove("
 el.optionsClose.addEventListener("click", () => el.optionsModal.classList.add("hidden"));
 el.toggleTerminal.addEventListener("change", () => {
   chrome.runtime.sendMessage({ type: "SET_SHOW_TERMINAL", show: el.toggleTerminal.checked });
+});
+el.engineModeSelect.addEventListener("change", () => {
+  chrome.runtime.sendMessage({
+    type: "SET_ENGINE_CONFIG",
+    engineMode: el.engineModeSelect.value,
+    renderUrl: el.renderUrlInput.value,
+  });
+});
+el.renderUrlInput.addEventListener("change", () => {
+  chrome.runtime.sendMessage({
+    type: "SET_ENGINE_CONFIG",
+    engineMode: el.engineModeSelect.value,
+    renderUrl: el.renderUrlInput.value,
+  });
+});
+el.testRenderBtn.addEventListener("click", () => {
+  el.testRenderBtn.disabled = true;
+  el.renderHealthTxt.textContent = "Waking Render yt-dlp backend (may take ~30s on free tier)...";
+  chrome.runtime.sendMessage(
+    {
+      type: "SET_ENGINE_CONFIG",
+      engineMode: el.engineModeSelect.value,
+      renderUrl: el.renderUrlInput.value,
+    },
+    () => {
+      chrome.runtime.sendMessage({ type: "CHECK_RENDER_HEALTH" }, (res) => {
+        el.testRenderBtn.disabled = false;
+        const h = res?.health;
+        if (h?.ok) {
+          el.renderHealthTxt.textContent = `Render Online • yt-dlp ${h.ytDlpVersion} • ${h.ffmpegAvailable ? "FFmpeg Ready" : "FFmpeg Missing"}`;
+        } else {
+          el.renderHealthTxt.textContent = `Render check failed: ${h?.error || "Unreachable"}`;
+        }
+      });
+    }
+  );
 });
 el.hideLogsBtn.addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "SET_SHOW_TERMINAL", show: false });
@@ -287,6 +332,22 @@ function applyState(st, isInitial = false) {
 
   el.toggleTerminal.checked = Boolean(st.showTerminal);
   el.terminalPanel.classList.toggle("hidden", !st.showTerminal);
+
+  if (st.engineMode && el.engineModeSelect.value !== st.engineMode) {
+    el.engineModeSelect.value = st.engineMode;
+  }
+  if (st.renderUrl && document.activeElement !== el.renderUrlInput) {
+    el.renderUrlInput.value = st.renderUrl;
+  }
+  el.engineBadge.textContent =
+    st.engineMode === "render"
+      ? "Render yt-dlp"
+      : st.engineMode === "browser"
+        ? "Browser WASM"
+        : "Auto: WASM + Render";
+  if (st.renderHealth?.ok) {
+    el.renderHealthTxt.textContent = `Render Online • yt-dlp ${st.renderHealth.ytDlpVersion} • ${st.renderHealth.ffmpegAvailable ? "FFmpeg Ready" : "FFmpeg Missing"}`;
+  }
 
   if (st.lastCompleted) {
     if (isInitial) {

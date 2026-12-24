@@ -17,7 +17,8 @@
         <span class="subtitle-text">Browser Studio (Zero Install)</span>
       </div>
       <div class="brand-right">
-        <span class="engine-badge" id="engine-badge">FFmpeg WASM Ready</span>
+        <span class="engine-badge" id="engine-badge">Auto: WASM + Render</span>
+        <button type="button" class="top-btn" id="site-btn" title="Open oajdeeptturbo.github.io Web Studio">Site ↗</button>
         <button type="button" class="top-btn" id="expand-btn" title="Open Full Studio Tab">Full Tab ↗</button>
         <button type="button" class="top-btn" id="options-btn" title="App Options & Terminal">Options</button>
       </div>
@@ -161,10 +162,23 @@
       <label class="toggle-card">
         <div>
           <div class="toggle-title">Show Live Terminal Output</div>
-          <div class="toggle-sub">Hidden natively by default. Inspect YouTube Innertube &amp; FFmpeg WASM logs.</div>
+          <div class="toggle-sub">Hidden natively by default. Inspect YouTube, FFmpeg WASM &amp; Render yt-dlp logs.</div>
         </div>
         <input type="checkbox" id="toggle-terminal" />
       </label>
+      <div class="info-card">
+        <div class="info-title">Download Engine Mode (Zero OS Install)</div>
+        <select id="engine-mode-select" class="opt-select">
+          <option value="auto">Auto (Browser FFmpeg WASM → Render yt-dlp fallback)</option>
+          <option value="browser">Browser Only (Your Net + FFmpeg WASM)</option>
+          <option value="render">Render Cloud yt-dlp (novalaunch-ytdlp-api)</option>
+        </select>
+        <div class="render-row">
+          <input type="url" id="render-url-input" class="opt-input" placeholder="https://novalaunch-ytdlp-api.onrender.com" />
+          <button type="button" class="top-btn" id="test-render-btn">Test Render</button>
+        </div>
+        <div class="toggle-sub" id="render-health-txt">Render yt-dlp 2026.12.12 + FFmpeg supported seamlessly.</div>
+      </div>
       <div class="info-card">
         <div class="info-title">Solo Project Notice &amp; Bug Reports</div>
         <p>YT Unlocked Extension runs 100% inside your browser using your own network &amp; FFmpeg WASM with zero external servers. If anything breaks, report it on GitHub.</p>
