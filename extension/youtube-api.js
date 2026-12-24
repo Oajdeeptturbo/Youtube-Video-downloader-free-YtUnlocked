@@ -268,6 +268,16 @@ const PLAYER_CLIENTS = [
     },
   },
   {
+    name: "ANDROID",
+    client: {
+      clientName: "ANDROID",
+      clientVersion: "20.10.38",
+      androidSdkVersion: 34,
+      hl: "en",
+      gl: "US",
+    },
+  },
+  {
     name: "IOS",
     client: {
       clientName: "IOS",
@@ -280,16 +290,6 @@ const PLAYER_CLIENTS = [
       gl: "US",
     },
   },
-  {
-    name: "ANDROID",
-    client: {
-      clientName: "ANDROID",
-      clientVersion: "20.10.38",
-      androidSdkVersion: 34,
-      hl: "en",
-      gl: "US",
-    },
-  },
 ];
 
 export async function resolveVideoInfo(videoIdOrUrl) {
@@ -297,61 +297,73 @@ export async function resolveVideoInfo(videoIdOrUrl) {
   if (!vid) throw new Error("Invalid YouTube video ID or URL.");
 
   let lastReason = "Failed to fetch YouTube stream metadata.";
-  for (const preset of PLAYER_CLIENTS) {
-    for (const host of ["https://youtubei.googleapis.com", "https://www.youtube.com"]) {
-      try {
-        const resp = await fetchWithTimeout(
-          `${host}/youtubei/v1/player?prettyPrint=false`,
-          {
-            method: "POST",
-            credentials: "omit",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              videoId: vid,
-              context: { client: preset.client },
-              contentCheckOk: true,
-              racyCheckOk: true,
-            }),
-          },
-          6500
-        );
-        if (!resp.ok) {
-          lastReason = `Innertube ${preset.name} returned HTTP ${resp.status}`;
-          continue;
-        }
-        const data = await resp.json();
-        const status = data?.playabilityStatus?.status;
-        const sd = data?.streamingData;
-        const adaptive = (sd?.adaptiveFormats || []).filter((f) => Boolean(f.url));
-        const muxed = (sd?.formats || []).filter((f) => Boolean(f.url));
+  const attempts = [
+    ...PLAYER_CLIENTS.map((p) => ({
+      preset: p,
+      host: "https://youtubei.googleapis.com",
+      credentials: "omit",
+    })),
+    {
+      preset: PLAYER_CLIENTS[1], // ANDROID with YouTube session cookies if anonymous failed
+      host: "https://www.youtube.com",
+      credentials: "include",
+    },
+  ];
 
-        if (status !== "OK" || (adaptive.length === 0 && muxed.length === 0)) {
-          lastReason = data?.playabilityStatus?.reason || `Playability status: ${status || "UNKNOWN"}`;
-          break;
-        }
-
-        const vd = data.videoDetails || {};
-        const durSec = vd.lengthSeconds ? Number(vd.lengthSeconds) : null;
-        const thumbs = vd.thumbnail?.thumbnails || [];
-        const thumbUrl =
-          thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
-
-        return {
-          videoId: vid,
-          title: vd.title || `YouTube Video (${vid})`,
-          url: `https://www.youtube.com/watch?v=${vid}`,
-          channel: vd.author || "YouTube",
-          durationSeconds: durSec,
-          durationText: formatDuration(durSec),
-          viewsText: vd.viewCount ? `${Number(vd.viewCount).toLocaleString()} views` : "",
-          thumbnailUrl: thumbUrl,
-          clientUsed: preset.name,
-          muxedFormats: muxed,
-          adaptiveFormats: adaptive,
-        };
-      } catch (err) {
-        lastReason = err?.message || String(err);
+  for (const attempt of attempts) {
+    const { preset, host, credentials } = attempt;
+    try {
+      const resp = await fetchWithTimeout(
+        `${host}/youtubei/v1/player?prettyPrint=false`,
+        {
+          method: "POST",
+          credentials,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            videoId: vid,
+            context: { client: preset.client },
+            contentCheckOk: true,
+            racyCheckOk: true,
+          }),
+        },
+        6500
+      );
+      if (!resp.ok) {
+        lastReason = `Innertube ${preset.name} returned HTTP ${resp.status}`;
+        continue;
       }
+      const data = await resp.json();
+      const status = data?.playabilityStatus?.status;
+      const sd = data?.streamingData;
+      const adaptive = (sd?.adaptiveFormats || []).filter((f) => Boolean(f.url));
+      const muxed = (sd?.formats || []).filter((f) => Boolean(f.url));
+
+      if (status !== "OK" || (adaptive.length === 0 && muxed.length === 0)) {
+        lastReason = data?.playabilityStatus?.reason || `Playability status: ${status || "UNKNOWN"}`;
+        continue;
+      }
+
+      const vd = data.videoDetails || {};
+      const durSec = vd.lengthSeconds ? Number(vd.lengthSeconds) : null;
+      const thumbs = vd.thumbnail?.thumbnails || [];
+      const thumbUrl =
+        thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+
+      return {
+        videoId: vid,
+        title: vd.title || `YouTube Video (${vid})`,
+        url: `https://www.youtube.com/watch?v=${vid}`,
+        channel: vd.author || "YouTube",
+        durationSeconds: durSec,
+        durationText: formatDuration(durSec),
+        viewsText: vd.viewCount ? `${Number(vd.viewCount).toLocaleString()} views` : "",
+        thumbnailUrl: thumbUrl,
+        clientUsed: preset.name,
+        muxedFormats: muxed,
+        adaptiveFormats: adaptive,
+      };
+    } catch (err) {
+      lastReason = err?.message || String(err);
     }
   }
 
@@ -369,11 +381,12 @@ export function selectStreams(playerData, { mode = "video_audio", quality = "108
   const maxHeight = QUALITY_HEIGHT[quality] || 1080;
   const adaptive = playerData.adaptiveFormats || [];
   const muxed = playerData.muxedFormats || [];
+  const effRes = (f) => Math.min(f.width || f.height || 0, f.height || 0);
 
   const videoOnly = adaptive
-    .filter((f) => String(f.mimeType || "").startsWith("video/") && f.height && f.height <= maxHeight)
+    .filter((f) => String(f.mimeType || "").startsWith("video/") && effRes(f) > 0 && effRes(f) <= maxHeight)
     .sort((a, b) => {
-      if ((b.height || 0) !== (a.height || 0)) return (b.height || 0) - (a.height || 0);
+      if (effRes(b) !== effRes(a)) return effRes(b) - effRes(a);
       const aMp4 = String(a.mimeType || "").includes("video/mp4") ? 1 : 0;
       const bMp4 = String(b.mimeType || "").includes("video/mp4") ? 1 : 0;
       if (bMp4 !== aMp4) return bMp4 - aMp4;
@@ -385,7 +398,7 @@ export function selectStreams(playerData, { mode = "video_audio", quality = "108
 
   const allVideos = adaptive
     .filter((f) => String(f.mimeType || "").startsWith("video/"))
-    .sort((a, b) => (a.height || 0) - (b.height || 0));
+    .sort((a, b) => effRes(a) - effRes(b));
 
   const chosenVideo = videoOnly[0] || allVideos[0] || null;
 

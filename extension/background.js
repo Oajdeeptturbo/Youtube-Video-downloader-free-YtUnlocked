@@ -29,6 +29,83 @@ const state = {
 
 const activeBlobDownloads = new Map();
 let renderPollTimer = null;
+let dnrReadyPromise = null;
+
+async function ensureHeaderRules() {
+  if (!chrome.declarativeNetRequest?.updateDynamicRules) return;
+  if (!dnrReadyPromise) {
+    dnrReadyPromise = (async () => {
+      try {
+        const extId = chrome.runtime.id;
+        await chrome.declarativeNetRequest.updateDynamicRules({
+          removeRuleIds: [1, 2, 3],
+          addRules: [
+            {
+              id: 1,
+              priority: 1,
+              action: {
+                type: "modifyHeaders",
+                requestHeaders: [
+                  { header: "origin", operation: "set", value: "https://www.youtube.com" },
+                  { header: "referer", operation: "set", value: "https://www.youtube.com/" },
+                ],
+              },
+              condition: {
+                initiatorDomains: [extId],
+                urlFilter: "||youtubei.googleapis.com/",
+                resourceTypes: ["xmlhttprequest", "other"],
+              },
+            },
+            {
+              id: 2,
+              priority: 1,
+              action: {
+                type: "modifyHeaders",
+                requestHeaders: [
+                  { header: "origin", operation: "set", value: "https://www.youtube.com" },
+                  { header: "referer", operation: "set", value: "https://www.youtube.com/" },
+                ],
+              },
+              condition: {
+                initiatorDomains: [extId],
+                urlFilter: "||youtube.com/youtubei/",
+                resourceTypes: ["xmlhttprequest", "other"],
+              },
+            },
+            {
+              id: 3,
+              priority: 1,
+              action: {
+                type: "modifyHeaders",
+                requestHeaders: [
+                  { header: "origin", operation: "remove" },
+                  { header: "referer", operation: "remove" },
+                ],
+              },
+              condition: {
+                initiatorDomains: [extId],
+                urlFilter: "||googlevideo.com/",
+                resourceTypes: ["xmlhttprequest", "other"],
+              },
+            },
+          ],
+        });
+      } catch (err) {
+        dnrReadyPromise = null;
+        appendLog("WARN", `Header rewrite setup warning: ${err?.message || err}`);
+      }
+    })();
+  }
+  return dnrReadyPromise;
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  ensureHeaderRules();
+});
+chrome.runtime.onStartup.addListener(() => {
+  ensureHeaderRules();
+});
+ensureHeaderRules();
 
 function cleanRenderUrl(url) {
   return String(url || DEFAULT_RENDER_URL).trim().replace(/\/+$/, "") || DEFAULT_RENDER_URL;
@@ -183,6 +260,7 @@ async function searchViaRender(query, maxResults = 12) {
 }
 
 async function runSearchWithMode(query, maxResults = 15) {
+  await ensureHeaderRules();
   if (state.engineMode === "render") {
     return searchViaRender(query, maxResults);
   }
@@ -204,7 +282,7 @@ function stopRenderPoll() {
   }
 }
 
-async function startRenderDownload(payload, jobId) {
+async function startRenderDownload(payload, jobId, fallbackReason = "") {
   const base = cleanRenderUrl(state.renderUrl);
   const modeLabelMap = {
     video_audio: "Video + Audio",
@@ -319,12 +397,15 @@ async function startRenderDownload(payload, jobId) {
       } else if (job.status === "error" || job.status === "cancelled") {
         stopRenderPoll();
         const errMsg = job.error || "Render yt-dlp job failed.";
+        const fullErr = fallbackReason
+          ? `Browser: ${fallbackReason} | Render: ${errMsg}`
+          : errMsg;
         state.isDownloading = false;
         state.activeJobId = null;
         state.activeRenderJobId = null;
         state.progressFraction = 0;
-        state.statusText = job.status === "cancelled" ? "Cancelled." : `Error: ${errMsg}`;
-        state.detailText = job.status === "cancelled" ? "Cancelled by user." : `Failed: ${errMsg}`;
+        state.statusText = job.status === "cancelled" ? "Cancelled." : `Error: ${fullErr}`;
+        state.detailText = job.status === "cancelled" ? "Cancelled by user." : `Failed: ${fullErr}`;
         state.metricsText = job.status === "cancelled" ? "Cancelled" : "Failed";
         appendLog(job.status === "cancelled" ? "render" : "ERROR", state.detailText);
         broadcastState();
@@ -390,6 +471,7 @@ async function handleStartDownload(payload) {
   broadcastState();
 
   try {
+    await ensureHeaderRules();
     appendLog("yt", `Resolving formats (${mode} / ${quality}): ${videoIdOrUrl}`);
     const playerData = await resolveVideoInfo(videoIdOrUrl);
     state.currentTitle = playerData.title;
@@ -433,10 +515,10 @@ async function handleStartDownload(payload) {
     if (state.engineMode === "auto") {
       appendLog("WARN", `Browser extraction hit error (${err.message}); switching to Render yt-dlp...`);
       try {
-        await startRenderDownload(payload, jobId);
+        await startRenderDownload(payload, jobId, err.message);
         return;
       } catch (renderErr) {
-        err = renderErr;
+        err = new Error(`Browser: ${err.message} | Render: ${renderErr.message}`);
       }
     }
     state.isDownloading = false;
@@ -622,14 +704,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg.jobId !== state.activeJobId) return false;
       if (state.engineMode === "auto" && msg.rawPayload) {
         appendLog("WARN", `Browser stream failed (${msg.error}); switching to Render yt-dlp...`);
-        startRenderDownload(msg.rawPayload, msg.jobId).catch((renderErr) => {
+        startRenderDownload(msg.rawPayload, msg.jobId, msg.error).catch((renderErr) => {
           state.isDownloading = false;
           state.activeJobId = null;
           state.progressFraction = 0;
-          state.statusText = `Error: ${renderErr.message}`;
-          state.detailText = `Failed: ${renderErr.message}`;
+          const combined = `Browser: ${msg.error} | Render: ${renderErr.message}`;
+          state.statusText = `Error: ${combined}`;
+          state.detailText = `Failed: ${combined}`;
           state.metricsText = "Failed";
-          appendLog("ERROR", renderErr.message);
+          appendLog("ERROR", combined);
           broadcastState();
         });
         return false;
