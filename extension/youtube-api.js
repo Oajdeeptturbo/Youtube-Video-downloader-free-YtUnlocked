@@ -252,6 +252,9 @@ export async function searchYouTube(query, maxResults = 15) {
   return parseSearchJson(JSON.parse(match[1]), maxResults);
 }
 
+const VISIONOS_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
 const PLAYER_CLIENTS = [
   {
     name: "ANDROID_VR",
@@ -292,11 +295,194 @@ const PLAYER_CLIENTS = [
   },
 ];
 
+function parseAttrMap(line) {
+  const attrs = {};
+  const re = /([A-Z0-9-]+)=("([^"]*)"|([^,]*))/g;
+  let m;
+  while ((m = re.exec(line)) !== null) {
+    attrs[m[1]] = m[3] !== undefined ? m[3] : m[4];
+  }
+  return attrs;
+}
+
+function parseHlsMaster(masterText) {
+  const lines = String(masterText || "").split(/\r?\n/);
+  const audioGroups = {};
+  const variants = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line.startsWith("#EXT-X-MEDIA:")) {
+      const attrs = parseAttrMap(line.slice("#EXT-X-MEDIA:".length));
+      if (attrs.TYPE === "AUDIO" && attrs["GROUP-ID"] && attrs.URI) {
+        const gid = attrs["GROUP-ID"];
+        if (!audioGroups[gid]) audioGroups[gid] = [];
+        audioGroups[gid].push({
+          uri: attrs.URI,
+          name: attrs.NAME || "",
+          lang: attrs.LANGUAGE || "",
+          isDefault: attrs.DEFAULT === "YES",
+          isOriginal: /original/i.test(attrs.NAME || "") && !/dubbed/i.test(attrs.NAME || ""),
+          isDubbed: /dubbed/i.test(attrs.NAME || ""),
+        });
+      }
+    } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      const attrs = parseAttrMap(line.slice("#EXT-X-STREAM-INF:".length));
+      let nextUrl = "";
+      for (let j = i + 1; j < lines.length; j++) {
+        const candidate = lines[j].trim();
+        if (!candidate) continue;
+        if (!candidate.startsWith("#")) {
+          nextUrl = candidate;
+          i = j;
+        }
+        break;
+      }
+      if (!nextUrl) continue;
+      const resMatch = (attrs.RESOLUTION || "").match(/^(\d+)x(\d+)$/);
+      variants.push({
+        url: nextUrl,
+        width: resMatch ? Number(resMatch[1]) : 0,
+        height: resMatch ? Number(resMatch[2]) : 0,
+        bandwidth: Number(attrs.BANDWIDTH || 0),
+        codecs: attrs.CODECS || "",
+        audioGroup: attrs.AUDIO || "",
+        fps: Number(attrs["FRAME-RATE"] || 0),
+      });
+    }
+  }
+
+  const hlsAudios = {};
+  for (const [gid, tracks] of Object.entries(audioGroups)) {
+    tracks.sort((a, b) => {
+      if (b.isOriginal !== a.isOriginal) return b.isOriginal ? 1 : -1;
+      if (b.isDefault !== a.isDefault) return b.isDefault ? 1 : -1;
+      if (a.isDubbed !== b.isDubbed) return a.isDubbed ? 1 : -1;
+      return 0;
+    });
+    if (tracks[0]?.uri) hlsAudios[gid] = tracks[0].uri;
+  }
+
+  return { variants, hlsAudios };
+}
+
+async function resolveVisionOs(vid) {
+  let visitorData = "";
+  try {
+    const wr = await fetchWithTimeout(
+      `https://www.youtube.com/watch?v=${vid}`,
+      { credentials: "include" },
+      6500
+    );
+    if (wr.ok) {
+      const html = await wr.text();
+      const vm = html.match(/"visitorData"\s*:\s*"([^"]+)"/);
+      if (vm) visitorData = vm[1];
+    }
+  } catch {
+    // Proceed even if watch HTML fetch fails
+  }
+
+  const headers = {
+    "Content-Type": "application/json",
+    "X-Youtube-Client-Name": "101",
+    "X-Youtube-Client-Version": "1.02",
+  };
+  if (visitorData) headers["X-Goog-Visitor-Id"] = visitorData;
+
+  const resp = await fetchWithTimeout(
+    "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+    {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: "VISIONOS",
+            clientVersion: "1.02",
+            deviceMake: "Apple",
+            deviceModel: "RealityDevice17,1",
+            userAgent: VISIONOS_UA,
+            osName: "visionOS",
+            osVersion: "26.5.23O471",
+            hl: "en",
+            timeZone: "UTC",
+            utcOffsetMinutes: 0,
+          },
+        },
+        videoId: vid,
+        playbackContext: {
+          contentPlaybackContext: { html5Preference: "HTML5_PREF_WANTS" },
+        },
+        contentCheckOk: true,
+        racyCheckOk: true,
+      }),
+    },
+    7500
+  );
+  if (!resp.ok) {
+    throw new Error(`Innertube VISIONOS returned HTTP ${resp.status}`);
+  }
+  const data = await resp.json();
+  const status = data?.playabilityStatus?.status;
+  const sd = data?.streamingData;
+  if (status !== "OK" || (!sd?.hlsManifestUrl && !(sd?.adaptiveFormats || []).some((f) => f.url))) {
+    throw new Error(data?.playabilityStatus?.reason || `Playability status: ${status || "UNKNOWN"}`);
+  }
+
+  let hlsVariants = [];
+  let hlsAudios = {};
+  if (sd?.hlsManifestUrl) {
+    const masterResp = await fetchWithTimeout(sd.hlsManifestUrl, { credentials: "omit" }, 7500);
+    if (masterResp.ok) {
+      const parsed = parseHlsMaster(await masterResp.text());
+      hlsVariants = parsed.variants;
+      hlsAudios = parsed.hlsAudios;
+    }
+  }
+
+  const adaptive = (sd?.adaptiveFormats || []).filter((f) => Boolean(f.url));
+  const muxed = (sd?.formats || []).filter((f) => Boolean(f.url));
+  if (hlsVariants.length === 0 && adaptive.length === 0 && muxed.length === 0) {
+    throw new Error("No playable streams found in VISIONOS response.");
+  }
+
+  const vd = data.videoDetails || {};
+  const durSec = vd.lengthSeconds ? Number(vd.lengthSeconds) : null;
+  const thumbs = vd.thumbnail?.thumbnails || [];
+  const thumbUrl =
+    thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+
+  return {
+    videoId: vid,
+    title: vd.title || `YouTube Video (${vid})`,
+    url: `https://www.youtube.com/watch?v=${vid}`,
+    channel: vd.author || "YouTube",
+    durationSeconds: durSec,
+    durationText: formatDuration(durSec),
+    viewsText: vd.viewCount ? `${Number(vd.viewCount).toLocaleString()} views` : "",
+    thumbnailUrl: thumbUrl,
+    clientUsed: hlsVariants.length > 0 ? "VISIONOS-HLS" : "VISIONOS",
+    hlsManifestUrl: sd?.hlsManifestUrl || "",
+    hlsVariants,
+    hlsAudios,
+    muxedFormats: muxed,
+    adaptiveFormats: adaptive,
+  };
+}
+
 export async function resolveVideoInfo(videoIdOrUrl) {
   const vid = extractYoutubeId(videoIdOrUrl);
   if (!vid) throw new Error("Invalid YouTube video ID or URL.");
 
   let lastReason = "Failed to fetch YouTube stream metadata.";
+  try {
+    return await resolveVisionOs(vid);
+  } catch (visionErr) {
+    lastReason = visionErr?.message || String(visionErr);
+  }
+
   const attempts = [
     ...PLAYER_CLIENTS.map((p) => ({
       preset: p,
@@ -359,6 +545,9 @@ export async function resolveVideoInfo(videoIdOrUrl) {
         viewsText: vd.viewCount ? `${Number(vd.viewCount).toLocaleString()} views` : "",
         thumbnailUrl: thumbUrl,
         clientUsed: preset.name,
+        hlsManifestUrl: "",
+        hlsVariants: [],
+        hlsAudios: {},
         muxedFormats: muxed,
         adaptiveFormats: adaptive,
       };
@@ -379,9 +568,81 @@ const QUALITY_HEIGHT = {
 
 export function selectStreams(playerData, { mode = "video_audio", quality = "1080p" } = {}) {
   const maxHeight = QUALITY_HEIGHT[quality] || 1080;
+  const effRes = (f) => Math.min(f.width || f.height || 0, f.height || 0);
+
+  // Prefer HLS streams from VISIONOS (zero 12MB 403 block, supports up to 4K & full-length MP3)
+  const hlsVariants = playerData.hlsVariants || [];
+  const hlsAudios = playerData.hlsAudios || {};
+  if (hlsVariants.length > 0) {
+    const audioOrder = ["234", "233"];
+    let bestHlsAudio = null;
+    for (const gid of audioOrder) {
+      if (hlsAudios[gid]) {
+        bestHlsAudio = hlsAudios[gid];
+        break;
+      }
+    }
+    if (!bestHlsAudio) bestHlsAudio = Object.values(hlsAudios)[0] || null;
+
+    if (mode === "audio_only" && bestHlsAudio) {
+      return {
+        mode,
+        isHls: true,
+        hlsVideoUrl: null,
+        hlsAudioUrl: bestHlsAudio,
+        videoStream: null,
+        audioStream: { mimeType: "audio/aac (HLS)" },
+        ext: "mp3",
+      };
+    }
+
+    const matching = hlsVariants
+      .filter((v) => effRes(v) > 0 && effRes(v) <= maxHeight)
+      .sort((a, b) => {
+        if (effRes(b) !== effRes(a)) return effRes(b) - effRes(a);
+        const aHiAudio = a.audioGroup === "234" ? 1 : 0;
+        const bHiAudio = b.audioGroup === "234" ? 1 : 0;
+        if (bHiAudio !== aHiAudio) return bHiAudio - aHiAudio;
+        const aAvc = String(a.codecs || "").includes("avc1") ? 1 : 0;
+        const bAvc = String(b.codecs || "").includes("avc1") ? 1 : 0;
+        if (bAvc !== aAvc) return bAvc - aAvc;
+        return (b.bandwidth || 0) - (a.bandwidth || 0);
+      });
+
+    const fallbackLow = [...hlsVariants]
+      .filter((v) => effRes(v) > 0)
+      .sort((a, b) => effRes(a) - effRes(b));
+    const chosen = matching[0] || fallbackLow[0] || null;
+
+    if (chosen) {
+      const matchedAudio = hlsAudios[chosen.audioGroup] || bestHlsAudio;
+      if (mode === "video_only") {
+        return {
+          mode,
+          isHls: true,
+          hlsVideoUrl: chosen.url,
+          hlsAudioUrl: null,
+          videoStream: { height: chosen.height, mimeType: chosen.codecs || "hls/video" },
+          audioStream: null,
+          ext: "mp4",
+        };
+      }
+      if (mode === "video_audio" && matchedAudio) {
+        return {
+          mode,
+          isHls: true,
+          hlsVideoUrl: chosen.url,
+          hlsAudioUrl: matchedAudio,
+          videoStream: { height: chosen.height, mimeType: chosen.codecs || "hls/video" },
+          audioStream: { mimeType: `audio/aac (HLS-${chosen.audioGroup || "auto"})` },
+          ext: "mp4",
+        };
+      }
+    }
+  }
+
   const adaptive = playerData.adaptiveFormats || [];
   const muxed = playerData.muxedFormats || [];
-  const effRes = (f) => Math.min(f.width || f.height || 0, f.height || 0);
 
   const videoOnly = adaptive
     .filter((f) => String(f.mimeType || "").startsWith("video/") && effRes(f) > 0 && effRes(f) <= maxHeight)
