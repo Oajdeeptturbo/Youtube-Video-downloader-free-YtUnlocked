@@ -77,13 +77,22 @@ function broadcastState() {
 
 function broadcastEvent(payload) {
   chrome.runtime.sendMessage(payload).catch(() => {});
-  chrome.tabs.query({ url: ["https://oajdeeptturbo.github.io/*"] }, (tabs) => {
-    for (const tab of tabs || []) {
-      if (tab.id != null) {
-        chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
+  chrome.tabs.query(
+    {
+      url: [
+        "https://oajdeeptturbo.github.io/*",
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+      ],
+    },
+    (tabs) => {
+      for (const tab of tabs || []) {
+        if (tab.id != null) {
+          chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
+        }
       }
     }
-  });
+  );
 }
 
 async function ensureOffscreen() {
@@ -140,25 +149,37 @@ async function checkRenderHealth() {
 async function searchViaRender(query, maxResults = 12) {
   const base = cleanRenderUrl(state.renderUrl);
   appendLog("render", `Searching via Render yt-dlp (${base}): ${query}`);
-  const resp = await fetch(`${base}/api/search`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, max_results: maxResults }),
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(data.detail || `Render search HTTP ${resp.status}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const resp = await fetch(`${base}/api/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, max_results: maxResults }),
+      signal: controller.signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.detail || `Render search HTTP ${resp.status}`);
+    }
+    return (data.results || []).map((r) => ({
+      videoId: r.video_id,
+      title: r.title,
+      url: r.url,
+      channel: r.channel,
+      durationSeconds: r.duration_seconds ?? null,
+      durationText: r.duration_text || "Unknown",
+      viewsText: r.view_count_text || "",
+      thumbnailUrl: r.thumbnail_url || `https://i.ytimg.com/vi/${r.video_id}/hqdefault.jpg`,
+    }));
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error("Render search timed out (backend may still be waking up).");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return (data.results || []).map((r) => ({
-    videoId: r.video_id,
-    title: r.title,
-    url: r.url,
-    channel: r.channel,
-    durationSeconds: r.duration_seconds ?? null,
-    durationText: r.duration_text || "Unknown",
-    viewsText: r.view_count_text || "",
-    thumbnailUrl: r.thumbnail_url || `https://i.ytimg.com/vi/${r.video_id}/hqdefault.jpg`,
-  }));
 }
 
 async function runSearchWithMode(query, maxResults = 15) {
@@ -205,17 +226,30 @@ async function startRenderDownload(payload, jobId) {
   broadcastState();
 
   appendLog("render", `Starting Render yt-dlp download [${modeLabel} / ${quality}]: ${targetUrl}`);
-  const resp = await fetch(`${base}/api/download`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url: targetUrl,
-      quality,
-      stream_mode: modeLabel,
-      trim_start: trimStart,
-      trim_end: trimEnd,
-    }),
-  });
+  const startCtrl = new AbortController();
+  const startTimer = setTimeout(() => startCtrl.abort(), 35000);
+  let resp;
+  try {
+    resp = await fetch(`${base}/api/download`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: targetUrl,
+        quality,
+        stream_mode: modeLabel,
+        trim_start: trimStart,
+        trim_end: trimEnd,
+      }),
+      signal: startCtrl.signal,
+    });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error("Render backend timed out starting download (free tier cold start). Retry in a few seconds.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(startTimer);
+  }
   const startData = await resp.json().catch(() => ({}));
   if (!resp.ok || !startData.job_id) {
     throw new Error(startData.detail || `Render download HTTP ${resp.status}`);

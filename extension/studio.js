@@ -131,7 +131,7 @@ el.trimEnd.addEventListener("change", () => {
   if (s != null && e != null) syncTrimUI(s, e);
 });
 
-function selectVideo(item) {
+function selectVideo(item, { preserveTrim = false } = {}) {
   selectedVideo = item;
   el.selTitle.textContent = item.title;
   el.selSub.textContent = `${item.channel} • ${item.durationText}`;
@@ -142,7 +142,9 @@ function selectVideo(item) {
   maxDurationSec = Math.max(10, Math.round(item.durationSeconds || 300));
   el.rangeStart.max = String(maxDurationSec);
   el.rangeEnd.max = String(maxDurationSec);
-  syncTrimUI(0, maxDurationSec);
+  if (!preserveTrim || !trimEnabled) {
+    syncTrimUI(0, maxDurationSec);
+  }
   el.downloadBtn.disabled = false;
 
   el.resultsList.querySelectorAll(".result-card").forEach((card) => {
@@ -150,12 +152,13 @@ function selectVideo(item) {
   });
 }
 
-function renderResults(items) {
+function renderResults(items, { preserveIfSame = false } = {}) {
   el.resultsCount.textContent = `${items.length} video(s)`;
   if (!items.length) {
     el.resultsList.innerHTML = '<div class="empty-state">No videos found. Try another query or paste a direct YouTube URL.</div>';
     return;
   }
+  const sameAsCurrent = preserveIfSame && selectedVideo?.videoId === items[0]?.videoId;
   el.resultsList.innerHTML = "";
   for (const item of items) {
     const card = document.createElement("div");
@@ -173,24 +176,48 @@ function renderResults(items) {
     card.addEventListener("click", () => selectVideo(item));
     el.resultsList.appendChild(card);
   }
-  selectVideo(items[0]);
+  selectVideo(items[0], { preserveTrim: sameAsCurrent });
 }
 
-async function runSearch(queryOverride) {
+let activeSearchSeq = 0;
+
+async function runSearch(queryOverride, { silent = false } = {}) {
   const q = (queryOverride ?? el.searchInput.value).trim();
   if (!q) return;
+  const seq = ++activeSearchSeq;
   el.searchInput.value = q;
-  el.searchBtn.disabled = true;
-  el.searchBtn.textContent = "...";
-  el.resultsList.innerHTML = '<div class="empty-state">Searching YouTube via your connection...</div>';
-  chrome.runtime.sendMessage({ type: "SEARCH_YOUTUBE", query: q, maxResults: 15 }, (res) => {
+  if (!silent) {
+    el.searchBtn.disabled = true;
+    el.searchBtn.textContent = "...";
+    el.resultsList.innerHTML = '<div class="empty-state">Searching YouTube via your connection...</div>';
+  }
+
+  let settled = false;
+  const safetyTimer = setTimeout(() => {
+    if (settled || seq !== activeSearchSeq) return;
+    settled = true;
     el.searchBtn.disabled = false;
     el.searchBtn.textContent = "Search";
-    if (!res?.ok) {
-      el.resultsList.innerHTML = `<div class="empty-state">Error: ${res?.error || "Search failed"}</div>`;
+    if (!silent) {
+      el.resultsList.innerHTML = '<div class="empty-state">Search timed out. Try again or switch engine mode in Options.</div>';
+    }
+  }, 24000);
+
+  chrome.runtime.sendMessage({ type: "SEARCH_YOUTUBE", query: q, maxResults: 15 }, (res) => {
+    if (settled || seq !== activeSearchSeq) return;
+    settled = true;
+    clearTimeout(safetyTimer);
+    el.searchBtn.disabled = false;
+    el.searchBtn.textContent = "Search";
+    const rtErr = chrome.runtime.lastError;
+    if (rtErr || !res?.ok) {
+      if (!silent) {
+        const msg = rtErr?.message || res?.error || "Search failed";
+        el.resultsList.innerHTML = `<div class="empty-state">Error: ${msg}</div>`;
+      }
       return;
     }
-    renderResults(res.items || []);
+    renderResults(res.items || [], { preserveIfSame: silent });
   });
 }
 
@@ -210,6 +237,7 @@ el.downloadBtn.addEventListener("click", () => {
         videoId: selectedVideo.videoId,
         url: selectedVideo.url,
         title: selectedVideo.title,
+        thumbnailUrl: selectedVideo.thumbnailUrl,
         mode: selectedMode,
         quality: selectedQuality,
         trimEnabled,
@@ -380,15 +408,57 @@ chrome.runtime.sendMessage({ type: "GET_INIT_DATA" }, (res) => {
   }
 });
 
+function parseUrlVideoId(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.pathname === "/watch") return u.searchParams.get("v") || "";
+    const m = u.pathname.match(/\/(?:shorts|embed|live)\/([a-zA-Z0-9_-]{11})/);
+    return m ? m[1] : "";
+  } catch {
+    return "";
+  }
+}
+
 // Auto-load video if opened from YouTube watch button or active YouTube tab
 const initialVideo = params.get("v");
 if (initialVideo) {
   runSearch(`https://www.youtube.com/watch?v=${initialVideo}`);
 } else if (params.get("mode") === "popup") {
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const url = tabs?.[0]?.url || "";
+    const tab = tabs?.[0];
+    const url = tab?.url || "";
     if (/youtube\.com\/(watch|shorts)/.test(url)) {
-      runSearch(url);
+      el.searchInput.value = url;
+      const vid = parseUrlVideoId(url);
+      if (tab?.id != null) {
+        chrome.tabs.sendMessage(tab.id, { type: "GET_PAGE_VIDEO_INFO" }, (pageRes) => {
+          const ignoreErr = chrome.runtime.lastError;
+          if (!ignoreErr && pageRes?.ok && pageRes.item?.videoId) {
+            renderResults([pageRes.item]);
+            // Silently refine exact duration/info in the background without blocking UI
+            runSearch(url, { silent: true });
+          } else if (vid) {
+            // Instant tab fallback even before content script responds
+            renderResults([
+              {
+                videoId: vid,
+                title: (tab.title || `YouTube Video (${vid})`).replace(/\s*-\s*YouTube$/, ""),
+                url: `https://www.youtube.com/watch?v=${vid}`,
+                channel: "YouTube",
+                durationSeconds: null,
+                durationText: "Loading...",
+                viewsText: "",
+                thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+              },
+            ]);
+            runSearch(url, { silent: true });
+          } else {
+            runSearch(url);
+          }
+        });
+      } else {
+        runSearch(url);
+      }
     }
   });
 }

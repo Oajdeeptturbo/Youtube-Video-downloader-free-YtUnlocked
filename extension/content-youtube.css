@@ -4,7 +4,7 @@
   gap: 6px;
   height: 36px;
   padding: 0 13px;
-  margin-right: 8px;
+  margin-bottom: 8px;
   border-radius: 18px;
   border: 1px solid #f59e0b;
   background: linear-gradient(135deg, #ef4444, #b91c1c);
@@ -24,4 +24,377 @@
   width: 18px;
   height: 18px;
   border-radius: 4px;
+}
+
+#yt-unlocked-watch-row {
+  margin: 10px 0 6px 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid #252e40;
+  background: linear-gradient(180deg, #0e131d 0%, #090c12 100%);
+  color: #f8fafc;
+  font-family: "Segoe UI", "Roboto", system-ui, sans-serif;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+}
+#yt-unlocked-watch-row * {
+  box-sizing: border-box;
+}
+#yt-unlocked-watch-row .hidden {
+  display: none !important;
+}
+
+.ytu-bar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ytu-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-right: 6px;
+  border-right: 1px solid #252e40;
+}
+.ytu-logo {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+.ytu-pill {
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.ytu-word {
+  color: #fbbf24;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+}
+.ytu-engine-pill {
+  background: #0f392b;
+  color: #6ee7b7;
+  border: 1px solid #10b981;
+  border-radius: 7px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ytu-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ytu-chip {
+  background: #131a27;
+  color: #cbd5e1;
+  border: 1px solid #263144;
+  border-radius: 9px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s ease, border-color 0.14s ease;
+}
+.ytu-chip:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.03);
+  border-color: #475569;
+  color: #ffffff;
+}
+.ytu-chip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.ytu-chip.active {
+  transform: scale(1.04);
+  color: #ffffff;
+}
+.ytu-chip.active[data-accent="crimson"] {
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  border-color: #fca5a5;
+}
+.ytu-chip.active[data-accent="gold"] {
+  background: linear-gradient(135deg, #f59e0b, #b45309);
+  border-color: #fde68a;
+  color: #0b0e17;
+}
+.ytu-chip.active[data-accent="cyan"] {
+  background: linear-gradient(135deg, #06b6d4, #0369a1);
+  border-color: #67e8f9;
+}
+
+.ytu-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.ytu-dl-btn {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #ffffff;
+  border: 1px solid #f87171;
+  border-radius: 9px;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+.ytu-dl-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.02);
+  filter: brightness(1.08);
+}
+.ytu-dl-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ytu-btn {
+  background: #161d2b;
+  color: #e2e8f0;
+  border: 1px solid #2b3548;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ytu-btn:hover:not(:disabled) {
+  border-color: #fbbf24;
+  color: #ffffff;
+}
+.ytu-btn.sm {
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+.ytu-btn.ytu-danger {
+  background: #450a0a;
+  border-color: #ef4444;
+  color: #fecaca;
+}
+.ytu-btn.ytu-emerald {
+  background: #064e3b;
+  border-color: #10b981;
+  color: #ecfdf5;
+}
+.ytu-btn.ytu-cyan {
+  background: #083344;
+  border-color: #06b6d4;
+  color: #ecfeff;
+}
+.ytu-btn.ytu-gold {
+  background: #451a03;
+  border-color: #f59e0b;
+  color: #fef3c7;
+}
+
+.ytu-trim-drawer,
+.ytu-options-drawer,
+.ytu-progress-strip,
+.ytu-done-strip,
+.ytu-term-drawer {
+  background: #0b0f18;
+  border: 1px solid #1f293b;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.ytu-trim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.ytu-ts-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+.ytu-ts-label input {
+  width: 68px;
+  background: #131a27;
+  border: 1px solid #2c384d;
+  color: #ffffff;
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.ytu-mark-btn {
+  background: #132238;
+  color: #67e8f9;
+  border: 1px solid #0284c7;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ytu-mark-btn:hover {
+  background: #0369a1;
+  color: #ffffff;
+}
+.ytu-clip-badge {
+  margin-left: auto;
+  background: #082f49;
+  color: #38bdf8;
+  border: 1px solid #0284c7;
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+.ytu-sliders {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.ytu-sliders input[type="range"] {
+  width: 100%;
+  accent-color: #22d3ee;
+}
+
+.ytu-opt-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.ytu-opt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 700;
+}
+.ytu-opt-field select,
+.ytu-opt-field input {
+  background: #131a27;
+  color: #f8fafc;
+  border: 1px solid #2b3548;
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.ytu-opt-inline {
+  display: flex;
+  gap: 6px;
+}
+.ytu-opt-inline input {
+  flex: 1;
+}
+.ytu-opt-footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 7px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+.ytu-credits a {
+  color: #38bdf8;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.ytu-status-line {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-bottom: 5px;
+}
+.ytu-track {
+  height: 7px;
+  background: #172030;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.ytu-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ef4444, #fbbf24, #22d3ee);
+  transition: width 0.18s ease;
+}
+.ytu-detail-txt {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.ytu-done-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-color: #10b981;
+}
+.ytu-done-thumb {
+  width: 64px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.ytu-done-info {
+  flex: 1;
+  min-width: 180px;
+}
+.ytu-done-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #6ee7b7;
+}
+.ytu-done-meta {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.ytu-done-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ytu-term-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fbbf24;
+  margin-bottom: 6px;
+}
+.ytu-term-btns {
+  display: flex;
+  gap: 5px;
+}
+.ytu-term-body {
+  margin: 0;
+  max-height: 140px;
+  overflow-y: auto;
+  background: #06090f;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  padding: 7px;
+  color: #a7f3d0;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
 }

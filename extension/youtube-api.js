@@ -139,6 +139,47 @@ function parseSearchJson(root, maxResults = 15) {
   return results;
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchBasicVideoMeta(videoIdOrUrl) {
+  const vid = extractYoutubeId(videoIdOrUrl);
+  if (!vid) return null;
+  try {
+    const resp = await fetchWithTimeout(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vid}`)}&format=json`,
+      { credentials: "omit" },
+      4500
+    );
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return {
+      videoId: vid,
+      title: data.title || `YouTube Video (${vid})`,
+      url: `https://www.youtube.com/watch?v=${vid}`,
+      channel: data.author_name || "YouTube",
+      durationSeconds: null,
+      durationText: "Unknown",
+      viewsText: "",
+      thumbnailUrl: data.thumbnail_url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function searchYouTube(query, maxResults = 15) {
   const cleaned = String(query || "").trim();
   if (!cleaned) return [];
@@ -146,38 +187,49 @@ export async function searchYouTube(query, maxResults = 15) {
   if (isUrl(cleaned)) {
     const vid = extractYoutubeId(cleaned);
     if (!vid) throw new Error("Could not extract YouTube video ID from that URL.");
-    const info = await resolveVideoInfo(vid);
-    return [
-      {
-        videoId: info.videoId,
-        title: info.title,
-        url: info.url,
-        channel: info.channel,
-        durationSeconds: info.durationSeconds,
-        durationText: info.durationText,
-        viewsText: info.viewsText,
-        thumbnailUrl: info.thumbnailUrl,
-      },
-    ];
+    try {
+      const info = await resolveVideoInfo(vid);
+      return [
+        {
+          videoId: info.videoId,
+          title: info.title,
+          url: info.url,
+          channel: info.channel,
+          durationSeconds: info.durationSeconds,
+          durationText: info.durationText,
+          viewsText: info.viewsText,
+          thumbnailUrl: info.thumbnailUrl,
+        },
+      ];
+    } catch (resolveErr) {
+      const oembed = await fetchBasicVideoMeta(vid);
+      if (oembed) return [oembed];
+      throw resolveErr;
+    }
   }
 
   try {
-    const resp = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        context: {
-          client: {
-            clientName: "WEB",
-            clientVersion: "2.20241201.00.00",
-            hl: "en",
-            gl: "US",
+    const resp = await fetchWithTimeout(
+      "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+      {
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: "WEB",
+              clientVersion: "2.20241201.00.00",
+              hl: "en",
+              gl: "US",
+            },
           },
-        },
-        query: cleaned,
-        params: "EgIQAQ==",
-      }),
-    });
+          query: cleaned,
+          params: "EgIQAQ==",
+        }),
+      },
+      8000
+    );
     if (resp.ok) {
       const json = await resp.json();
       const parsed = parseSearchJson(json, maxResults);
@@ -188,8 +240,10 @@ export async function searchYouTube(query, maxResults = 15) {
   }
 
   const encoded = encodeURIComponent(cleaned);
-  const htmlResp = await fetch(
-    `https://www.youtube.com/results?search_query=${encoded}&sp=EgIQAQ%3D%3D`
+  const htmlResp = await fetchWithTimeout(
+    `https://www.youtube.com/results?search_query=${encoded}&sp=EgIQAQ%3D%3D`,
+    { credentials: "omit" },
+    8000
   );
   if (!htmlResp.ok) throw new Error(`Search failed (${htmlResp.status})`);
   const html = await htmlResp.text();
@@ -244,53 +298,60 @@ export async function resolveVideoInfo(videoIdOrUrl) {
 
   let lastReason = "Failed to fetch YouTube stream metadata.";
   for (const preset of PLAYER_CLIENTS) {
-    try {
-      const resp = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+    for (const host of ["https://youtubei.googleapis.com", "https://www.youtube.com"]) {
+      try {
+        const resp = await fetchWithTimeout(
+          `${host}/youtubei/v1/player?prettyPrint=false`,
+          {
+            method: "POST",
+            credentials: "omit",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              videoId: vid,
+              context: { client: preset.client },
+              contentCheckOk: true,
+              racyCheckOk: true,
+            }),
+          },
+          6500
+        );
+        if (!resp.ok) {
+          lastReason = `Innertube ${preset.name} returned HTTP ${resp.status}`;
+          continue;
+        }
+        const data = await resp.json();
+        const status = data?.playabilityStatus?.status;
+        const sd = data?.streamingData;
+        const adaptive = (sd?.adaptiveFormats || []).filter((f) => Boolean(f.url));
+        const muxed = (sd?.formats || []).filter((f) => Boolean(f.url));
+
+        if (status !== "OK" || (adaptive.length === 0 && muxed.length === 0)) {
+          lastReason = data?.playabilityStatus?.reason || `Playability status: ${status || "UNKNOWN"}`;
+          break;
+        }
+
+        const vd = data.videoDetails || {};
+        const durSec = vd.lengthSeconds ? Number(vd.lengthSeconds) : null;
+        const thumbs = vd.thumbnail?.thumbnails || [];
+        const thumbUrl =
+          thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+
+        return {
           videoId: vid,
-          context: { client: preset.client },
-          contentCheckOk: true,
-          racyCheckOk: true,
-        }),
-      });
-      if (!resp.ok) {
-        lastReason = `Innertube ${preset.name} returned HTTP ${resp.status}`;
-        continue;
+          title: vd.title || `YouTube Video (${vid})`,
+          url: `https://www.youtube.com/watch?v=${vid}`,
+          channel: vd.author || "YouTube",
+          durationSeconds: durSec,
+          durationText: formatDuration(durSec),
+          viewsText: vd.viewCount ? `${Number(vd.viewCount).toLocaleString()} views` : "",
+          thumbnailUrl: thumbUrl,
+          clientUsed: preset.name,
+          muxedFormats: muxed,
+          adaptiveFormats: adaptive,
+        };
+      } catch (err) {
+        lastReason = err?.message || String(err);
       }
-      const data = await resp.json();
-      const status = data?.playabilityStatus?.status;
-      const sd = data?.streamingData;
-      const adaptive = (sd?.adaptiveFormats || []).filter((f) => Boolean(f.url));
-      const muxed = (sd?.formats || []).filter((f) => Boolean(f.url));
-
-      if (status !== "OK" || (adaptive.length === 0 && muxed.length === 0)) {
-        lastReason = data?.playabilityStatus?.reason || `Playability status: ${status || "UNKNOWN"}`;
-        continue;
-      }
-
-      const vd = data.videoDetails || {};
-      const durSec = vd.lengthSeconds ? Number(vd.lengthSeconds) : null;
-      const thumbs = vd.thumbnail?.thumbnails || [];
-      const thumbUrl =
-        thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
-
-      return {
-        videoId: vid,
-        title: vd.title || `YouTube Video (${vid})`,
-        url: `https://www.youtube.com/watch?v=${vid}`,
-        channel: vd.author || "YouTube",
-        durationSeconds: durSec,
-        durationText: formatDuration(durSec),
-        viewsText: vd.viewCount ? `${Number(vd.viewCount).toLocaleString()} views` : "",
-        thumbnailUrl: thumbUrl,
-        clientUsed: preset.name,
-        muxedFormats: muxed,
-        adaptiveFormats: adaptive,
-      };
-    } catch (err) {
-      lastReason = err?.message || String(err);
     }
   }
 

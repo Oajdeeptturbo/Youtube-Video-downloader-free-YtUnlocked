@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "YT Unlocked — Native 4K YouTube Downloader",
   "short_name": "YT Unlocked",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Zero-OS-install YouTube downloader extension powered by in-browser FFmpeg WASM + Render yt-dlp cloud fallback.",
   "icons": {
     "16": "icons/icon16.png",
